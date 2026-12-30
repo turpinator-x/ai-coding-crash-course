@@ -41,6 +41,14 @@ import { data, isRouteErrorResponse } from "react-router";
 import { formatDuration, formatPrice } from "~/lib/utils";
 import { renderMarkdown } from "~/lib/markdown.server";
 import { resolveCountry } from "~/lib/country.server";
+import { z } from "zod";
+import { parseFormData } from "~/lib/validation";
+import {
+  getRatingSummary,
+  getUserRating,
+  rateCourse,
+} from "~/services/ratingService";
+import { AverageRating, RateCourse } from "~/components/star-rating";
 import { calculatePppPrice, getCountryTierInfo } from "~/lib/ppp";
 
 export function meta({ loaderData }: Route.MetaArgs) {
@@ -102,7 +110,15 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     : courseWithDetails.price;
   const tierInfo = getCountryTierInfo(country);
 
+  const ratingSummary = getRatingSummary(course.id);
+  const canRate = enrolled && currentUserId !== course.instructorId;
+  const userRating =
+    canRate && currentUserId ? getUserRating(currentUserId, course.id) : null;
+
   return {
+    ratingSummary,
+    canRate,
+    userRating,
     course: courseWithDetails,
     salesCopyHtml,
     lessonCount,
@@ -116,7 +132,41 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   };
 }
 
-// No action — enrollment is handled via the purchase confirmation page
+const rateCourseSchema = z.object({
+  rating: z.coerce.number().int().min(1).max(5),
+});
+
+// Handles star ratings only; enrollment happens on the purchase page
+export async function action({ params, request }: Route.ActionArgs) {
+  const currentUserId = await getCurrentUserId(request);
+  if (!currentUserId) {
+    return data({ error: "Sign in to rate this course." }, { status: 401 });
+  }
+
+  const course = getCourseBySlug(params.slug);
+  if (!course) {
+    throw data("Course not found", { status: 404 });
+  }
+
+  // Checked here, not just hidden in the page: anyone can send a request
+  if (
+    course.instructorId === currentUserId ||
+    !isUserEnrolled(currentUserId, course.id)
+  ) {
+    return data(
+      { error: "Only enrolled students can rate this course." },
+      { status: 403 }
+    );
+  }
+
+  const parsed = parseFormData(await request.formData(), rateCourseSchema);
+  if (!parsed.success) {
+    return data({ error: "Choose 1 to 5 stars." }, { status: 400 });
+  }
+
+  rateCourse(currentUserId, course.id, parsed.data.rating);
+  return { success: true };
+}
 
 export function HydrateFallback() {
   return (
@@ -181,6 +231,9 @@ export default function CourseDetail({ loaderData }: Route.ComponentProps) {
     currentUserId,
     pppPrice,
     tierInfo,
+    ratingSummary,
+    canRate,
+    userRating,
   } = loaderData;
   const isInstructor = currentUserId === course.instructorId;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -314,6 +367,7 @@ export default function CourseDetail({ loaderData }: Route.ComponentProps) {
             <BookOpen className="size-4" />
             {lessonCount} lessons
           </span>
+          <AverageRating summary={ratingSummary} />
           {totalDuration > 0 && (
             <span className="flex items-center gap-1">
               <Clock className="size-4" />
@@ -372,6 +426,7 @@ export default function CourseDetail({ loaderData }: Route.ComponentProps) {
               </h2>
             </CardHeader>
             <CardContent className="space-y-4">
+              {canRate && <RateCourse userRating={userRating} />}
               {isInstructor ? (
                 <Link to={`/instructor/${course.id}`}>
                   <Button className="w-full">

@@ -15,6 +15,8 @@ import { getUserEnrolledCourses } from "~/services/enrollmentService";
 import { calculateProgress, getCompletedLessonCount } from "~/services/progressService";
 import { resolveCountry } from "~/lib/country.server";
 import { calculatePppPrice } from "~/lib/ppp";
+import { getRatingSummaries } from "~/services/ratingService";
+import { AverageRating } from "~/components/star-rating";
 
 export function meta() {
   return [
@@ -54,6 +56,8 @@ export async function loader({ request, url }: Route.LoaderArgs) {
     }
   }
 
+  const ratings = getRatingSummaries(courses.map((course) => course.id));
+
   const coursesWithLessonCount = courses.map((course) => {
     const userProgress = progressMap.get(course.id);
     const pppPrice = course.pppEnabled
@@ -65,6 +69,7 @@ export async function loader({ request, url }: Route.LoaderArgs) {
       progress: userProgress?.progress ?? null,
       completedLessons: userProgress?.completedLessons ?? null,
       pppPrice,
+      rating: ratings.get(course.id) ?? null,
     };
   });
 
@@ -208,6 +213,9 @@ export default function CourseCatalog({ loaderData }: Route.ComponentProps) {
                   <p className="line-clamp-2 text-sm text-muted-foreground">
                     {course.description}
                   </p>
+                  <div className="mt-2 text-xs">
+                    <AverageRating summary={course.rating} />
+                  </div>
                 </CardContent>
                 {course.progress !== null && course.progress > 0 && (
                   <CardContent className="pt-0">
