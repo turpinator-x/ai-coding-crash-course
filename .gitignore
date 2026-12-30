@@ -32,3 +32,18 @@
 
 # request-logger e2e harness: pinned agent installs
 /request-logger/e2e/.tools/
+
+# repo-baseline: secrets, never commit these
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.agekey
+*.kubeconfig
+kubeconfig
+*.tfstate
+*.tfstate.*
+dev-keys/
