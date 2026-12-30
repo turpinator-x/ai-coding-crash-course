@@ -1,5 +1,10 @@
 import { useState, useEffect, useCallback } from "react";
-import { Link, useFetcher, useNavigate } from "react-router";
+import {
+  Link,
+  useFetcher,
+  useNavigate,
+  type ShouldRevalidateFunctionArgs,
+} from "react-router";
 import { toast } from "sonner";
 import type { Route } from "./+types/courses.$slug.lessons.$lessonId";
 import {
@@ -49,6 +54,9 @@ import {
 import { cn, formatDuration } from "~/lib/utils";
 import { renderMarkdown } from "~/lib/markdown.server";
 import { YouTubePlayer } from "~/components/youtube-player";
+import { LessonComments } from "~/components/lesson-comments";
+import { getCommentAccess, getCommentThreads } from "~/services/commentService";
+import { handleCommentIntent } from "~/lib/comment-actions.server";
 import { data, isRouteErrorResponse } from "react-router";
 import { z } from "zod";
 import { resolveCountry } from "~/lib/country.server";
@@ -248,7 +256,22 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     }
   }
 
+  // Null hides the discussion from anyone without access
+  const commentAccess =
+    currentUserId && !pppBlocked
+      ? getCommentAccess(currentUserId, course.id)
+      : null;
+  const discussion =
+    currentUserId && commentAccess
+      ? {
+          threads: getCommentThreads(lessonId, course.instructorId),
+          canModerate: commentAccess.canModerate,
+          currentUserId,
+        }
+      : null;
+
   return {
+    discussion,
     course: {
       id: courseWithDetails.id,
       title: courseWithDetails.title,
@@ -292,13 +315,19 @@ export async function action({ params, request }: Route.ActionArgs) {
     throw data("Course not found", { status: 404 });
   }
 
+  const formData = await request.formData();
+  const intent = formData.get("intent");
+
+  // Handled before the login check below: it reports errors beside the form,
+  // where a thrown one would replace the page and lose the draft
+  if (typeof intent === "string" && intent.startsWith("comment-")) {
+    return handleCommentIntent(request, formData, course, lessonId);
+  }
+
   const currentUserId = await getCurrentUserId(request);
   if (!currentUserId) {
     throw data("You must be logged in", { status: 401 });
   }
-
-  const formData = await request.formData();
-  const intent = formData.get("intent");
 
   if (intent === "mark-complete") {
     markLessonComplete(currentUserId, lessonId);
@@ -334,6 +363,20 @@ export async function action({ params, request }: Route.ActionArgs) {
   throw data("Invalid action", { status: 400 });
 }
 
+// A rejected action doesn't reload by default. A 404 means a comment on screen
+// is already gone, so reload to remove it
+export function shouldRevalidate({
+  actionStatus,
+  formData,
+  defaultShouldRevalidate,
+}: ShouldRevalidateFunctionArgs) {
+  const intent = formData?.get("intent");
+  if (actionStatus === 404 && String(intent).startsWith("comment-")) {
+    return true;
+  }
+  return defaultShouldRevalidate;
+}
+
 const AUTOPLAY_KEY = "cadence-autoplay";
 
 function useAutoplay() {
@@ -364,6 +407,7 @@ function useAutoplay() {
 
 export default function LessonViewer({ loaderData }: Route.ComponentProps) {
   const {
+    discussion,
     course,
     curriculum,
     module: mod,
@@ -639,6 +683,11 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
               </Link>
             )}
           </div>
+
+          {discussion && (
+            // Keyed so drafts don't follow you to another lesson
+            <LessonComments key={lesson.id} {...discussion} />
+          )}
         </div>
       </div>
     </div>

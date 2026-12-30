@@ -74,6 +74,10 @@ export function YouTubePlayer({
   onToggleAutoplay,
 }: YouTubePlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  // Only where a new player starts. Page reloads change it mid-playback, and
+  // that must not rebuild the player
+  const startPositionRef = useRef(startPosition);
+  startPositionRef.current = startPosition;
   const playerRef = useRef<YT.Player | null>(null);
   const trackingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [progress, setProgress] = useState(initialProgress);
@@ -140,7 +144,7 @@ export function YouTubePlayer({
       player = new window.YT.Player(containerRef.current, {
         videoId,
         playerVars: {
-          start: Math.floor(startPosition),
+          start: Math.floor(startPositionRef.current),
           enablejsapi: 1,
           rel: 0,
           modestbranding: 1,
@@ -192,7 +196,7 @@ export function YouTubePlayer({
       }
       playerRef.current = null;
     };
-  }, [videoId, startPosition, autoplay, sendTrackingEvent, startTracking, stopTracking, updateProgress]);
+  }, [videoId, autoplay, sendTrackingEvent, startTracking, stopTracking, updateProgress]);
 
   if (!videoId) {
     return (

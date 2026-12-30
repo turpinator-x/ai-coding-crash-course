@@ -6,6 +6,8 @@ import {
   real,
   uniqueIndex,
   check,
+  index,
+  type AnySQLiteColumn,
 } from "drizzle-orm/sqlite-core";
 
 export enum UserRole {
@@ -287,4 +289,30 @@ export const courseRatings = sqliteTable(
     ),
     check("course_ratings_rating_range", sql`${table.rating} BETWEEN 1 AND 5`),
   ]
+);
+
+export const lessonComments = sqliteTable(
+  "lesson_comments",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    lessonId: integer("lesson_id")
+      .notNull()
+      .references(() => lessons.id, { onDelete: "cascade" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id),
+    // Null for a top-level comment. Replies are one level deep.
+    parentId: integer("parent_id").references(
+      (): AnySQLiteColumn => lessonComments.id,
+      { onDelete: "cascade" }
+    ),
+    body: text("body").notNull(),
+    createdAt: text("created_at")
+      .notNull()
+      .$defaultFn(() => new Date().toISOString()),
+    editedAt: text("edited_at"),
+    // Set only when a deleted comment is kept as a placeholder for its replies
+    deletedAt: text("deleted_at"),
+  },
+  (table) => [index("lesson_comments_lesson_idx").on(table.lessonId)]
 );
