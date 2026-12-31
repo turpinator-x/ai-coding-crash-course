@@ -38,10 +38,11 @@ export function StatCardSkeleton() {
     <Card className="gap-2">
       <CardHeader>
         <Skeleton className="h-5 w-28" />
-        <Skeleton className="h-8 w-36" />
+        <Skeleton className="h-9 w-36" />
       </CardHeader>
-      <CardContent>
-        <Skeleton className="h-5 w-full max-w-60" />
+      <CardContent className="space-y-2">
+        <Skeleton className="h-4 w-full max-w-60" />
+        <Skeleton className="h-4 w-24" />
       </CardContent>
     </Card>
   );

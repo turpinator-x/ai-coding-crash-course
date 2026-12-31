@@ -317,7 +317,7 @@ export function OverviewTab({
         </CardContent>
       </Card>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2">
         <StatCard
           label="Buyers"
           value={audience.buyers.toLocaleString("en-US")}
@@ -407,7 +407,7 @@ export function OverviewSkeleton() {
     <div className="space-y-6">
       <StatCardsSkeleton count={3} className="md:grid-cols-3" />
       <PanelSkeleton height="h-64" />
-      <StatCardsSkeleton count={4} className="sm:grid-cols-2 xl:grid-cols-4" />
+      <StatCardsSkeleton count={4} className="sm:grid-cols-2" />
       <PanelSkeleton height="h-96" />
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <PanelSkeleton height="h-28" />
