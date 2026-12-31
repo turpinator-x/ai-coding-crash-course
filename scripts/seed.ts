@@ -12,6 +12,7 @@ import {
   QuestionType,
   TeamMemberRole,
 } from "../app/db/schema";
+import { calculatePppPrice } from "../app/lib/ppp";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,10 +26,11 @@ const db = drizzle(sqlite, { schema });
 
 // ─── Helpers ───
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Accepts fractions of a day. */
 function daysAgo(n: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return d.toISOString();
+  return new Date(Date.now() - n * DAY_MS).toISOString();
 }
 
 function slugify(title: string): string {
@@ -72,8 +74,13 @@ async function seed() {
 
   console.log("Tables created.");
 
+  // One transaction for the inserts: much faster, and a failed seed leaves no
+  // half-filled tables. Opened after migrate, which manages its own.
+  sqlite.exec("BEGIN");
+
   // ─── Users ───
-  // 1 admin, 2 instructors, 5 students
+  // The first eight accounts; the instructor with no courses and the rest of the
+  // students are appended further down, so these ids stay put.
 
   const [admin] = db
     .insert(schema.users)
@@ -82,7 +89,7 @@ async function seed() {
       email: "alex.rivera@ralph.dev",
       role: UserRole.Admin,
       avatarUrl: "https://api.dicebear.com/9.x/avataaars/svg?seed=alex",
-      createdAt: daysAgo(120),
+      createdAt: daysAgo(400),
     })
     .returning()
     .all();
@@ -95,7 +102,7 @@ async function seed() {
       role: UserRole.Instructor,
       avatarUrl: "https://api.dicebear.com/9.x/avataaars/svg?seed=sarah",
       bio: "Senior TypeScript engineer with 10 years of experience building large-scale web applications. Previously at Stripe and Vercel. Passionate about type safety and developer tooling.",
-      createdAt: daysAgo(100),
+      createdAt: daysAgo(390),
     })
     .returning()
     .all();
@@ -108,7 +115,7 @@ async function seed() {
       role: UserRole.Instructor,
       avatarUrl: "https://api.dicebear.com/9.x/avataaars/svg?seed=marcus",
       bio: "Full-stack developer and API architect specializing in Node.js and cloud infrastructure. Has built and scaled APIs serving millions of requests daily. Conference speaker and open-source contributor.",
-      createdAt: daysAgo(95),
+      createdAt: daysAgo(330),
     })
     .returning()
     .all();
@@ -162,14 +169,10 @@ async function seed() {
       email: "bossy.mcbossface@student.dev",
       role: UserRole.Student,
       avatarUrl: "https://api.dicebear.com/9.x/avataaars/svg?seed=bossy",
-      createdAt: daysAgo(40),
+      createdAt: daysAgo(130),
     })
     .returning()
     .all();
-
-  console.log(
-    `Created ${1 + 2 + students.length + 1} users (1 admin, 2 instructors, ${students.length + 1} students).`
-  );
 
   // ─── Categories ───
 
@@ -233,7 +236,7 @@ By the end of this course, you'll understand why TypeScript has become the defau
       status: CourseStatus.Published,
       coverImageUrl: "/images/course-typescript.svg",
       price: 4999,
-      createdAt: daysAgo(90),
+      createdAt: daysAgo(370),
       updatedAt: daysAgo(10),
     })
     .returning()
@@ -614,7 +617,7 @@ Practice by converting an existing JavaScript project to TypeScript. Start with 
         courseId: course1.id,
         title: modData.title,
         position: mi + 1,
-        createdAt: daysAgo(90 - mi),
+        createdAt: daysAgo(370 - mi),
       })
       .returning()
       .all();
@@ -633,7 +636,7 @@ Practice by converting an existing JavaScript project to TypeScript. Start with 
             null,
           position: li + 1,
           durationMinutes: lessonData.duration,
-          createdAt: daysAgo(90 - mi),
+          createdAt: daysAgo(370 - mi),
         })
         .returning()
         .all();
@@ -694,7 +697,7 @@ Every lesson is focused and practical. No 45-minute lectures where 40 minutes ar
       status: CourseStatus.Published,
       coverImageUrl: "/images/course-nodejs.svg",
       price: 5999,
-      createdAt: daysAgo(75),
+      createdAt: daysAgo(305),
       updatedAt: daysAgo(5),
     })
     .returning()
@@ -1115,7 +1118,7 @@ You've completed the Building REST APIs course. You now have the skills to build
         courseId: course2.id,
         title: modData.title,
         position: mi + 1,
-        createdAt: daysAgo(75 - mi),
+        createdAt: daysAgo(305 - mi),
       })
       .returning()
       .all();
@@ -1134,7 +1137,7 @@ You've completed the Building REST APIs course. You now have the skills to build
             null,
           position: li + 1,
           durationMinutes: lessonData.duration,
-          createdAt: daysAgo(75 - mi),
+          createdAt: daysAgo(305 - mi),
         })
         .returning()
         .all();
@@ -1376,7 +1379,468 @@ You've completed the Building REST APIs course. You now have the skills to build
     }
   }
 
-  console.log("Created 3 quizzes with questions and options.");
+  // ─── Courses 3–5 ───
+  // Course 3 sells, course 4 is published with no sales, course 5 is a draft.
+
+  function createOutlineCourse(
+    values: Omit<
+      typeof schema.courses.$inferInsert,
+      "createdAt" | "updatedAt" | "salesCopy"
+    >,
+    ageDays: number,
+    outline: { title: string; lessons: string[] }[]
+  ) {
+    const [course] = db
+      .insert(schema.courses)
+      .values({
+        ...values,
+        salesCopy: `## ${values.title}\n\n${values.description}`,
+        createdAt: daysAgo(ageDays),
+        updatedAt: daysAgo(ageDays),
+      })
+      .returning()
+      .all();
+
+    const lessonIds: number[] = [];
+    outline.forEach((modData, mi) => {
+      const [mod] = db
+        .insert(schema.modules)
+        .values({
+          courseId: course.id,
+          title: modData.title,
+          position: mi + 1,
+          createdAt: daysAgo(ageDays),
+        })
+        .returning()
+        .all();
+
+      modData.lessons.forEach((title, li) => {
+        const [lesson] = db
+          .insert(schema.lessons)
+          .values({
+            moduleId: mod.id,
+            title,
+            content: `## ${title}`,
+            videoUrl: "https://www.youtube.com/watch?v=zQnBQ4tB3ZA",
+            position: li + 1,
+            durationMinutes: 12,
+            createdAt: daysAgo(ageDays),
+          })
+          .returning()
+          .all();
+        lessonIds.push(lesson.id);
+      });
+    });
+
+    return { course, lessonIds };
+  }
+
+  const { course: course3, lessonIds: course3LessonIds } = createOutlineCourse(
+    {
+      title: "React Performance in Practice",
+      slug: "react-performance-in-practice",
+      description:
+        "Find and fix the renders, waterfalls and bundles that make React apps slow.",
+      instructorId: instructor1.id,
+      categoryId: catBySlug["programming"].id,
+      status: CourseStatus.Published,
+      price: 7900,
+    },
+    210,
+    [
+      {
+        title: "Measuring First",
+        lessons: [
+          "Why Apps Feel Slow",
+          "The React Profiler",
+          "Reading a Flame Graph",
+          "Setting a Budget",
+        ],
+      },
+      {
+        title: "Rendering",
+        lessons: [
+          "What Triggers a Render",
+          "Moving State Down",
+          "Memoisation Under the Hood",
+          "Context Without the Cascade",
+        ],
+      },
+      {
+        title: "Loading",
+        lessons: [
+          "Code Splitting",
+          "Data Waterfalls",
+          "Streaming and Suspense",
+          "Performance Wrap-Up",
+        ],
+      },
+    ]
+  );
+
+  createOutlineCourse(
+    {
+      title: "Docker for Developers",
+      slug: "docker-for-developers",
+      description: "Containers for people who would rather be writing code.",
+      instructorId: instructor2.id,
+      categoryId: catBySlug["devops"].id,
+      status: CourseStatus.Published,
+      price: 3999,
+    },
+    20,
+    [
+      {
+        title: "Images",
+        lessons: ["What is an Image?", "Writing a Dockerfile"],
+      },
+      { title: "Containers", lessons: ["Running Containers", "Compose"] },
+    ]
+  );
+
+  createOutlineCourse(
+    {
+      title: "Type-Level Programming",
+      slug: "type-level-programming",
+      description:
+        "Draft: recursion, inference and parsing in the type system.",
+      instructorId: instructor1.id,
+      categoryId: catBySlug["programming"].id,
+      status: CourseStatus.Draft,
+      price: 8900,
+    },
+    15,
+    [{ title: "Recursion", lessons: ["Recursive Types", "Tail Calls"] }]
+  );
+
+  // ─── Instructor with no courses, and the wider student body ───
+  // Appended after the original accounts. Looked up by email from here on, so
+  // adding a student never changes who bought or redeemed what.
+
+  db.insert(schema.users)
+    .values({
+      name: "Priyanka Nair",
+      email: "priyanka.nair@ralph.dev",
+      role: UserRole.Instructor,
+      avatarUrl: "https://api.dicebear.com/9.x/avataaars/svg?seed=priyanka",
+      bio: "New to the platform and still planning a first course.",
+      createdAt: daysAgo(8),
+    })
+    .run();
+
+  type CourseKey = "ts" | "api" | "react";
+  type TeamKey = "bossyTs" | "hana" | "diego";
+
+  /**
+   * One course a student holds. `ago` is when they enrolled and `reached` is how
+   * many lessons deep they got. With `seatFrom` they redeemed a team seat;
+   * without it they bought the course themselves.
+   */
+  type Holding = {
+    course: CourseKey;
+    ago: number;
+    reached: number;
+    seatFrom?: TeamKey;
+    skips?: number[];
+  };
+
+  // ── Planted drop-off cliffs ──────────────────────────────────────────────
+  // Most students who stall do so right after the same lesson in each course.
+  // The funnel's largest drop should be entering:
+  //   ts:    lesson 10, "Generic Constraints"  (after "Generics Basics")
+  //   api:   lesson 13, "JWT Authentication"   (after "Transactions")
+  //   react: lesson 7,  "Memoisation Under the Hood" (after "Moving State Down")
+  // `skips` are 0-based lesson positions a student jumped over and carried on.
+  // ────────────────────────────────────────────────────────────────────────
+
+  // [name, country, holdings]
+  const roster: [string, string, Holding[]][] = [
+    [
+      "Noah Becker",
+      "DE",
+      [
+        { course: "ts", ago: 362, reached: 9 },
+        { course: "api", ago: 290, reached: 12 },
+      ],
+    ],
+    [
+      "Ava Okafor",
+      "NG",
+      [
+        { course: "ts", ago: 345, reached: 19, skips: [4] },
+        { course: "react", ago: 196, reached: 6 },
+      ],
+    ],
+    [
+      "Lucas Silva",
+      "BR",
+      [
+        { course: "ts", ago: 331, reached: 9 },
+        { course: "api", ago: 214, reached: 20 },
+      ],
+    ],
+    [
+      "Mia Kowalski",
+      "PL",
+      [
+        { course: "ts", ago: 310, reached: 9 },
+        { course: "api", ago: 200, reached: 12 },
+      ],
+    ],
+    [
+      "Ethan Brooks",
+      "US",
+      [
+        { course: "api", ago: 298, reached: 12 },
+        { course: "react", ago: 160, reached: 12 },
+      ],
+    ],
+    [
+      "Isabella Rossi",
+      "GB",
+      [
+        { course: "ts", ago: 280, reached: 14 },
+        { course: "api", ago: 171, reached: 12 },
+      ],
+    ],
+    [
+      "Arjun Mehta",
+      "IN",
+      [
+        { course: "ts", ago: 262, reached: 9 },
+        { course: "react", ago: 133, reached: 6 },
+      ],
+    ],
+    [
+      "Chloe Dubois",
+      "FR",
+      [
+        { course: "api", ago: 247, reached: 7 },
+        { course: "ts", ago: 128, reached: 9 },
+      ],
+    ],
+    [
+      "Mateo Garcia",
+      "MX",
+      [
+        { course: "ts", ago: 231, reached: 9, skips: [2] },
+        { course: "api", ago: 118, reached: 12 },
+      ],
+    ],
+    [
+      "Grace Liu",
+      "SG",
+      [
+        { course: "ts", ago: 205, reached: 19 },
+        { course: "react", ago: 101, reached: 6 },
+      ],
+    ],
+    [
+      "Henry Novak",
+      "CZ",
+      [
+        { course: "ts", ago: 186, reached: 5 },
+        { course: "react", ago: 58, reached: 6 },
+      ],
+    ],
+    [
+      "Zara Ahmed",
+      "PK",
+      [
+        { course: "api", ago: 155, reached: 12 },
+        { course: "react", ago: 84, reached: 8 },
+      ],
+    ],
+    [
+      "Oliver Hansen",
+      "NO",
+      [
+        { course: "ts", ago: 142, reached: 9 },
+        { course: "api", ago: 76, reached: 20 },
+      ],
+    ],
+    [
+      "Layla Hassan",
+      "EG",
+      [
+        { course: "ts", ago: 124, reached: 2 },
+        { course: "react", ago: 38, reached: 6 },
+      ],
+    ],
+    [
+      "Jack Murphy",
+      "CA",
+      [
+        { course: "ts", ago: 98, reached: 9 },
+        { course: "react", ago: 66, reached: 12 },
+      ],
+    ],
+    [
+      "Amara Eze",
+      "NG",
+      [
+        { course: "api", ago: 88, reached: 12 },
+        { course: "ts", ago: 29, reached: 9 },
+      ],
+    ],
+    [
+      "Leo Fischer",
+      "DE",
+      [
+        { course: "ts", ago: 72, reached: 19 },
+        { course: "react", ago: 52, reached: 6 },
+      ],
+    ],
+    [
+      "Sofia Petrova",
+      "US",
+      [
+        { course: "react", ago: 47, reached: 6, skips: [1] },
+        { course: "api", ago: 41, reached: 12 },
+      ],
+    ],
+    [
+      "Daniel Kim",
+      "US",
+      [
+        { course: "ts", ago: 27, reached: 9 },
+        { course: "react", ago: 24, reached: 3 },
+      ],
+    ],
+    [
+      "Ruby Walker",
+      "AU",
+      [
+        { course: "api", ago: 21, reached: 4 },
+        { course: "ts", ago: 9, reached: 3 },
+      ],
+    ],
+    [
+      "Kwame Mensah",
+      "KE",
+      [
+        { course: "ts", ago: 18, reached: 9 },
+        { course: "api", ago: 5, reached: 2 },
+      ],
+    ],
+    [
+      "Nina Lindqvist",
+      "SE",
+      [
+        { course: "react", ago: 13, reached: 6 },
+        { course: "api", ago: 11, reached: 3 },
+      ],
+    ],
+    [
+      "Omar Farouk",
+      "EG",
+      [
+        { course: "ts", ago: 6, reached: 4 },
+        { course: "react", ago: 1, reached: 1 },
+      ],
+    ],
+    [
+      "Ella Novotny",
+      "CZ",
+      [
+        { course: "react", ago: 4, reached: 2 },
+        { course: "api", ago: 3, reached: 0 },
+      ],
+    ],
+    ["Ravi Shankar", "IN", [{ course: "ts", ago: 2, reached: 3 }]],
+    ["Julia Santos", "BR", [{ course: "react", ago: 1, reached: 1 }]],
+    // Team members: all but the last group bought nothing themselves.
+    [
+      "Tom Reilly",
+      "US",
+      [{ course: "ts", ago: 176, reached: 9, seatFrom: "hana" }],
+    ],
+    [
+      "Yuki Tanaka",
+      "US",
+      [{ course: "ts", ago: 175, reached: 19, seatFrom: "hana" }],
+    ],
+    [
+      "Sam Carter",
+      "US",
+      [{ course: "ts", ago: 172, reached: 9, seatFrom: "hana" }],
+    ],
+    [
+      "Lina Haddad",
+      "US",
+      [{ course: "ts", ago: 168, reached: 3, seatFrom: "hana" }],
+    ],
+    [
+      "Victor Popescu",
+      "US",
+      [{ course: "ts", ago: 160, reached: 9, seatFrom: "hana" }],
+    ],
+    [
+      "Maya Cohen",
+      "US",
+      [
+        { course: "ts", ago: 150, reached: 0, seatFrom: "hana" },
+        { course: "react", ago: 34, reached: 6 },
+      ],
+    ],
+    [
+      "Ben Osei",
+      "US",
+      [{ course: "ts", ago: 116, reached: 9, seatFrom: "bossyTs" }],
+    ],
+    [
+      "Carla Mendes",
+      "US",
+      [{ course: "ts", ago: 112, reached: 11, seatFrom: "bossyTs" }],
+    ],
+    [
+      "Felix Wagner",
+      "US",
+      [{ course: "ts", ago: 90, reached: 1, seatFrom: "bossyTs" }],
+    ],
+  ];
+
+  // Managers who buy seats and never enrol themselves.
+  const managers = [
+    { name: "Hana Suzuki", joinedAgo: 182 },
+    { name: "Diego Alvarez", joinedAgo: 7 },
+  ];
+
+  function emailFor(name: string) {
+    return `${name.toLowerCase().replace(/ /g, ".")}@student.dev`;
+  }
+
+  db.insert(schema.users)
+    .values(
+      [
+        ...roster.map(([name, , holdings]) => ({
+          name,
+          joinedAgo: Math.max(...holdings.map((h) => h.ago)) + 1,
+        })),
+        ...managers,
+      ].map(({ name, joinedAgo }) => ({
+        name,
+        email: emailFor(name),
+        role: UserRole.Student,
+        avatarUrl: `https://api.dicebear.com/9.x/avataaars/svg?seed=${slugify(name)}`,
+        createdAt: daysAgo(joinedAgo),
+      }))
+    )
+    .run();
+
+  const userIdByEmail = new Map(
+    db
+      .select()
+      .from(schema.users)
+      .all()
+      .map((u) => [u.email, u.id])
+  );
+
+  function userId(email: string) {
+    const id = userIdByEmail.get(email);
+    if (id === undefined) throw new Error(`No seeded user ${email}`);
+    return id;
+  }
 
   // ─── Enrollments ───
   // Varied enrollment patterns:
@@ -1403,12 +1867,8 @@ You've completed the Building REST APIs course. You now have the skills to build
     ])
     .run();
 
-  console.log("Created 7 enrollments.");
-
   // ─── Course Ratings ───
   // Star ratings from enrolled students only. Not everyone rates.
-  // Course 1 averages 4.3 (4 ratings), course 2 averages 4.5 (2 ratings).
-
   db.insert(schema.courseRatings)
     .values([
       {
@@ -1455,8 +1915,6 @@ You've completed the Building REST APIs course. You now have the skills to build
       },
     ])
     .run();
-
-  console.log("Created 6 course ratings.");
 
   // ─── Lesson Comments ───
   // Covers every state the Q&A feature can be in, so the instructor queue and
@@ -1587,8 +2045,6 @@ You've completed the Building REST APIs course. You now have the skills to build
     createdAt: daysAgo(7),
   });
 
-  console.log("Created 15 lesson comments across 9 threads.");
-
   // ─── Lesson Progress ───
 
   // Helper to mark lessons as complete
@@ -1653,8 +2109,6 @@ You've completed the Building REST APIs course. You now have the skills to build
   // Sophia (students[4]) — barely started course 1 (1 lesson done)
   markComplete(students[4].id, course1LessonIds[0], 12);
   markInProgress(students[4].id, course1LessonIds[1]);
-
-  console.log("Created lesson progress records.");
 
   // ─── Quiz Attempts ───
 
@@ -1737,47 +2191,54 @@ You've completed the Building REST APIs course. You now have the skills to build
   // Sophia — failed quiz 1 (1/3 correct, hasn't retaken yet)
   recordQuizAttempt(students[4].id, quiz1.id, quiz1OptionIds, [1], 10);
 
-  console.log("Created quiz attempts and answers.");
-
   // ─── Video Watch Events ───
-  // Sprinkle some realistic watch events
+  // The same events the real player sends: "play", a "progress" heartbeat every
+  // 10 seconds, then "pause" or "ended".
 
-  function addWatchEvent(
+  const HEARTBEAT_SECONDS = 10;
+
+  function addViewing(
     userId: number,
     lessonId: number,
-    eventType: string,
-    positionSeconds: number,
-    eventDaysAgo: number
+    fromSeconds: number,
+    toSeconds: number,
+    endType: "pause" | "ended",
+    startedDaysAgo: number
   ) {
-    db.insert(schema.videoWatchEvents)
-      .values({
-        userId,
-        lessonId,
-        eventType,
-        positionSeconds,
-        createdAt: daysAgo(eventDaysAgo),
-      })
-      .run();
+    const startedAt = Date.now() - startedDaysAgo * DAY_MS;
+    const event = (eventType: string, positionSeconds: number) => ({
+      userId,
+      lessonId,
+      eventType,
+      positionSeconds,
+      createdAt: new Date(
+        startedAt + (positionSeconds - fromSeconds) * 1000
+      ).toISOString(),
+    });
+
+    const events = [event("play", fromSeconds)];
+    for (
+      let at = fromSeconds + HEARTBEAT_SECONDS;
+      at < toSeconds;
+      at += HEARTBEAT_SECONDS
+    ) {
+      events.push(event("progress", at));
+    }
+    events.push(event(endType, toSeconds));
+
+    db.insert(schema.videoWatchEvents).values(events).run();
   }
 
-  // Emma watching course 1 lesson 1 (8 min video)
-  addWatchEvent(students[0].id, course1LessonIds[0], "play", 0, 50);
-  addWatchEvent(students[0].id, course1LessonIds[0], "pause", 180, 50);
-  addWatchEvent(students[0].id, course1LessonIds[0], "play", 180, 49);
-  addWatchEvent(students[0].id, course1LessonIds[0], "ended", 480, 49);
+  // Emma watching course 1 lesson 1 (8 min video), with a break
+  addViewing(students[0].id, course1LessonIds[0], 0, 180, "pause", 50);
+  addViewing(students[0].id, course1LessonIds[0], 180, 480, "ended", 49);
 
   // James watching course 1 lesson 1
-  addWatchEvent(students[1].id, course1LessonIds[0], "play", 0, 45);
-  addWatchEvent(students[1].id, course1LessonIds[0], "ended", 480, 45);
+  addViewing(students[1].id, course1LessonIds[0], 0, 480, "ended", 45);
 
   // Liam started watching course 2 lesson 1 but stopped mid-way
-  addWatchEvent(students[3].id, course2LessonIds[0], "play", 0, 22);
-  addWatchEvent(students[3].id, course2LessonIds[0], "pause", 300, 22);
-  addWatchEvent(students[3].id, course2LessonIds[0], "seek", 150, 21);
-  addWatchEvent(students[3].id, course2LessonIds[0], "play", 150, 21);
-  addWatchEvent(students[3].id, course2LessonIds[0], "pause", 360, 21);
-
-  console.log("Created video watch events.");
+  addViewing(students[3].id, course2LessonIds[0], 0, 300, "pause", 22);
+  addViewing(students[3].id, course2LessonIds[0], 150, 360, "pause", 21);
 
   // ─── Purchases ───
   // Individual purchases for enrolled students
@@ -1834,14 +2295,12 @@ You've completed the Building REST APIs course. You now have the skills to build
     })
     .run();
 
-  console.log("Created 5 individual purchases.");
-
   // ─── Teams, Team Members, and Coupons ───
   // Bossy McBossface bought 5 team seats for course 2; Olivia and Liam redeemed coupons
 
   const [team1] = db
     .insert(schema.teams)
-    .values({ createdAt: daysAgo(30) })
+    .values({ createdAt: daysAgo(120) })
     .returning()
     .all();
 
@@ -1850,7 +2309,7 @@ You've completed the Building REST APIs course. You now have the skills to build
       teamId: team1.id,
       userId: bossy.id,
       role: TeamMemberRole.Admin,
-      createdAt: daysAgo(30),
+      createdAt: daysAgo(120),
     })
     .run();
 
@@ -1862,7 +2321,7 @@ You've completed the Building REST APIs course. You now have the skills to build
       courseId: course2.id,
       amountPaid: 5999 * 5,
       country: "US",
-      createdAt: daysAgo(30),
+      createdAt: daysAgo(33),
     })
     .returning()
     .all();
@@ -1884,7 +2343,7 @@ You've completed the Building REST APIs course. You now have the skills to build
         courseId: course2.id,
         code,
         purchaseId: teamPurchase.id,
-        createdAt: daysAgo(30),
+        createdAt: daysAgo(33),
       }))
     )
     .returning()
@@ -1909,22 +2368,246 @@ You've completed the Building REST APIs course. You now have the skills to build
     .where(eq(schema.coupons.id, seededCoupons[1].id))
     .run();
 
-  console.log(
-    `Created 1 team with Bossy McBossface as admin, 1 team purchase, and ${seededCoupons.length} coupons (2 redeemed, 3 available).`
-  );
+  // ─── Teams bought by the wider student body ───
+
+  const catalogue = {
+    ts: { course: course1, lessonIds: course1LessonIds },
+    api: { course: course2, lessonIds: course2LessonIds },
+    react: { course: course3, lessonIds: course3LessonIds },
+  };
+
+  // Hana and Diego each admin a new team; Bossy buys again for theirs.
+  function createTeam(adminId: number, ago: number) {
+    const [team] = db
+      .insert(schema.teams)
+      .values({ createdAt: daysAgo(ago) })
+      .returning()
+      .all();
+    db.insert(schema.teamMembers)
+      .values({
+        teamId: team.id,
+        userId: adminId,
+        role: TeamMemberRole.Admin,
+        createdAt: daysAgo(ago),
+      })
+      .run();
+    return team.id;
+  }
+
+  function buyTeamSeats(
+    teamKey: string,
+    teamId: number,
+    buyerId: number,
+    courseKey: CourseKey,
+    seats: number,
+    ago: number
+  ) {
+    const { course } = catalogue[courseKey];
+    const [purchase] = db
+      .insert(schema.purchases)
+      .values({
+        userId: buyerId,
+        courseId: course.id,
+        amountPaid: course.price * seats,
+        country: "US",
+        createdAt: daysAgo(ago),
+      })
+      .returning()
+      .all();
+
+    return db
+      .insert(schema.coupons)
+      .values(
+        Array.from({ length: seats }, (_, i) => ({
+          teamId,
+          courseId: course.id,
+          code: `TEAM-${teamKey.toUpperCase()}-${i + 1}`,
+          purchaseId: purchase.id,
+          createdAt: daysAgo(ago),
+        }))
+      )
+      .returning()
+      .all()
+      .map((coupon) => coupon.id);
+  }
+
+  const hanaId = userId(emailFor("Hana Suzuki"));
+  const diegoId = userId(emailFor("Diego Alvarez"));
+
+  // Seats not yet claimed, per team purchase.
+  const openSeats: Record<TeamKey, number[]> = {
+    // 8 seats, 6 redeemed
+    hana: buyTeamSeats("hana", createTeam(hanaId, 180), hanaId, "ts", 8, 180),
+    // 5 seats, 3 redeemed
+    bossyTs: buyTeamSeats("bossyTs", team1.id, bossy.id, "ts", 5, 119),
+    // 4 seats bought this week, none redeemed yet
+    diego: buyTeamSeats(
+      "diego",
+      createTeam(diegoId, 5),
+      diegoId,
+      "react",
+      4,
+      5
+    ),
+  };
+
+  // ─── Roster purchases, enrollments, progress and watching ───
+
+  roster.forEach(([name, country, holdings], studentIndex) => {
+    const studentId = userId(emailFor(name));
+
+    for (const { course: key, ago, reached, seatFrom, skips } of holdings) {
+      const { course, lessonIds } = catalogue[key];
+
+      if (seatFrom) {
+        const couponId = openSeats[seatFrom].shift();
+        if (couponId === undefined)
+          throw new Error(`No seat left: ${seatFrom}`);
+        db.update(schema.coupons)
+          .set({ redeemedByUserId: studentId, redeemedAt: daysAgo(ago) })
+          .where(eq(schema.coupons.id, couponId))
+          .run();
+      } else {
+        db.insert(schema.purchases)
+          .values({
+            userId: studentId,
+            courseId: course.id,
+            amountPaid: calculatePppPrice(course.price, country),
+            country,
+            createdAt: daysAgo(ago),
+          })
+          .run();
+      }
+
+      const finished = reached === lessonIds.length;
+      // Lessons are spread one a day, squeezed for recent enrollments.
+      const gap = Math.min(1, ago / (reached + 1));
+      const reachedAgo = (position: number) => ago - (position + 1) * gap;
+
+      db.insert(schema.enrollments)
+        .values({
+          userId: studentId,
+          courseId: course.id,
+          enrolledAt: daysAgo(ago),
+          // Completion is only sometimes recorded on the enrollment.
+          completedAt:
+            finished && studentIndex % 2 === 0
+              ? daysAgo(reachedAgo(reached - 1))
+              : null,
+        })
+        .run();
+
+      lessonIds.slice(0, reached).forEach((lessonId, position) => {
+        if (skips?.includes(position)) return;
+        // The lesson a student stalled on is still open.
+        if (!finished && position === reached - 1) {
+          markInProgress(studentId, lessonId);
+        } else {
+          markComplete(studentId, lessonId, reachedAgo(position));
+        }
+        // Watch history for the last two lessons only, to keep the seed quick.
+        if (position >= reached - 2) {
+          const stalled = !finished && position === reached - 1;
+          addViewing(
+            studentId,
+            lessonId,
+            0,
+            stalled ? 200 : 480,
+            stalled ? "pause" : "ended",
+            reachedAgo(position)
+          );
+        }
+      });
+
+      // Quizzes on lessons the student got past; some fail first and retry.
+      const quizzesByLesson = [
+        {
+          quizId: quiz1.id,
+          lessonId: course1LessonIds[2],
+          options: quiz1OptionIds,
+        },
+        {
+          quizId: quiz2.id,
+          lessonId: course1LessonIds[7],
+          options: quiz2OptionIds,
+        },
+        {
+          quizId: quiz3.id,
+          lessonId: course2LessonIds[2],
+          options: quiz3OptionIds,
+        },
+      ];
+      for (const quiz of quizzesByLesson) {
+        const position = lessonIds.indexOf(quiz.lessonId);
+        if (position === -1 || position >= reached) continue;
+        const questions = new Set(quiz.options.map((o) => o.questionId)).size;
+        const all = Array.from({ length: questions }, (_, i) => i);
+        const failsFirst = (studentIndex + position) % 3 === 0;
+        if (failsFirst) {
+          recordQuizAttempt(
+            studentId,
+            quiz.quizId,
+            quiz.options,
+            [0],
+            reachedAgo(position)
+          );
+        }
+        // One in five who fail never come back.
+        if (!failsFirst || studentIndex % 5 !== 0) {
+          recordQuizAttempt(
+            studentId,
+            quiz.quizId,
+            quiz.options,
+            all,
+            reachedAgo(position)
+          );
+        }
+      }
+
+      // Roughly one in three leaves a rating.
+      if (reached > 2 && studentIndex % 3 === 0) {
+        const ratedAt = daysAgo(reachedAgo(reached - 1));
+        db.insert(schema.courseRatings)
+          .values({
+            userId: studentId,
+            courseId: course.id,
+            rating: finished ? 5 : 3 + (studentIndex % 2),
+            createdAt: ratedAt,
+            updatedAt: ratedAt,
+          })
+          .run();
+      }
+    }
+  });
+
+  sqlite.exec("COMMIT");
+
+  // ─── Summary ───
+  // Counted from the database so it cannot drift from what was inserted.
 
   console.log("\n✓ Seed complete!");
-  console.log("  Users: 9 (1 admin, 2 instructors, 6 students)");
-  console.log("  Categories: 5");
-  console.log(
-    `  Courses: 2 (${course1LessonIds.length} + ${course2LessonIds.length} lessons)`
-  );
-  console.log("  Quizzes: 3");
-  console.log("  Enrollments: 7");
-  console.log("  Course ratings: 6");
-  console.log("  Lesson comments: 15 (4 questions awaiting an answer)");
-  console.log("  Purchases: 6 (5 individual + 1 team)");
-  console.log("  Teams: 1 (with 5 coupons)");
+  for (const [label, table] of Object.entries({
+    Users: schema.users,
+    Categories: schema.categories,
+    Courses: schema.courses,
+    Modules: schema.modules,
+    Lessons: schema.lessons,
+    Quizzes: schema.quizzes,
+    Enrollments: schema.enrollments,
+    "Lesson progress": schema.lessonProgress,
+    "Quiz attempts": schema.quizAttempts,
+    "Watch events": schema.videoWatchEvents,
+    "Course ratings": schema.courseRatings,
+    "Lesson comments": schema.comments,
+    Purchases: schema.purchases,
+    Teams: schema.teams,
+    Coupons: schema.coupons,
+  })) {
+    console.log(`  ${label}: ${db.select().from(table).all().length}`);
+  }
 }
 
-seed().catch(console.error);
+seed().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
