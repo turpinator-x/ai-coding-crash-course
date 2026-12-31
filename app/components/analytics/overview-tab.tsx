@@ -379,7 +379,7 @@ export function OverviewTab({
             ? "No team has bought seats yet."
             : teamSeats.unredeemed === 0
               ? "Every seat bought by a team has been claimed."
-              : `Not claimed yet, of ${teamSeats.seats.toLocaleString("en-US")} seats bought by teams.`}
+              : `Not claimed yet, out of ${teamSeats.seats.toLocaleString("en-US")} bought by teams.`}
         </StatCard>
       </div>
 

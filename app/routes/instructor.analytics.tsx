@@ -4,9 +4,11 @@ import {
   redirect,
   isRouteErrorResponse,
   useNavigation,
+  useRouteLoaderData,
   useSearchParams,
 } from "react-router";
 import type { Route } from "./+types/instructor.analytics";
+import type { loader as appLayoutLoader } from "./layout.app";
 import {
   CourseDetailSkeleton,
   CourseDetailTab,
@@ -20,7 +22,7 @@ import {
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
-import { CourseStatus } from "~/db/schema";
+import { CourseStatus, UserRole } from "~/db/schema";
 import { requireInstructorOrAdmin } from "~/lib/access.server";
 import {
   ANALYTICS_RANGES,
@@ -345,16 +347,36 @@ export default function InstructorAnalytics({
 }
 
 export function HydrateFallback() {
+  const [searchParams] = useSearchParams();
+  // The page's own data has not arrived, but the layout knows who is signed in.
+  const layoutData =
+    useRouteLoaderData<typeof appLayoutLoader>("routes/layout.app");
+  const isAdmin = layoutData?.currentUser?.role === UserRole.Admin;
+
   return (
     <div className="mx-auto max-w-7xl p-6 lg:p-8">
       <Skeleton className="mb-6 h-5 w-40" />
-      <Skeleton className="mb-1 h-9 w-48" />
-      <Skeleton className="mb-6 h-6 w-64" />
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <Skeleton className="mb-1 h-9 w-48" />
+          <Skeleton className="h-6 w-64" />
+        </div>
+        {isAdmin && (
+          <div className="w-full space-y-1 sm:w-64">
+            <Skeleton className="h-5 w-20" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+        )}
+      </div>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <Skeleton className="h-9 w-48" />
         <Skeleton className="h-9 w-72" />
       </div>
-      <OverviewSkeleton />
+      {parseAnalyticsTab(searchParams.get("tab")) === "course" ? (
+        <CourseDetailSkeleton />
+      ) : (
+        <OverviewSkeleton />
+      )}
     </div>
   );
 }
