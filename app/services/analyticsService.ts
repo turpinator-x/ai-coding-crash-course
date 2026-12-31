@@ -494,6 +494,7 @@ export function getQuizPassRates(
   const cutoff = rangeCutoff(range);
 
   // SQLite takes the bare `passed` from the row that holds max(score).
+  const ordered = orderedLessons(courseId);
   const best = db
     .select({
       quizId: quizAttempts.quizId,
@@ -514,23 +515,15 @@ export function getQuizPassRates(
     .select({
       quizId: quizzes.id,
       title: quizzes.title,
-      lessonTitle: lessons.title,
+      lessonTitle: ordered.title,
       attempted: count(best.quizId),
       passed: sql<number>`total(${best.passed})`,
     })
     .from(quizzes)
-    .innerJoin(lessons, eq(quizzes.lessonId, lessons.id))
-    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .innerJoin(ordered, eq(ordered.lessonId, quizzes.lessonId))
     .leftJoin(best, eq(best.quizId, quizzes.id))
-    .where(eq(modules.courseId, courseId))
     .groupBy(quizzes.id)
-    .orderBy(
-      asc(modules.position),
-      asc(modules.id),
-      asc(lessons.position),
-      asc(lessons.id),
-      asc(quizzes.id)
-    )
+    .orderBy(asc(ordered.ordinal), asc(quizzes.id))
     .all()
     .map((quiz) => ({
       ...quiz,
@@ -574,7 +567,7 @@ export function getCountryRevenue(
   return {
     pppEnabled: course.pppEnabled,
     total: totalOf(countries),
-    discounted: totalOf(countries.filter((row) => row.discounted)),
+    pppRevenue: totalOf(countries.filter((row) => row.discounted)),
     countries,
   };
 }

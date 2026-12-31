@@ -157,7 +157,7 @@ function QuizPanel({ quizzes }: { quizzes: QuizRates }) {
 }
 
 function CountryPanel({ revenue }: { revenue: CountryRevenue }) {
-  const { total, discounted, countries, pppEnabled } = revenue;
+  const { total, pppRevenue, countries, pppEnabled } = revenue;
 
   return (
     <Card>
@@ -178,10 +178,11 @@ function CountryPanel({ revenue }: { revenue: CountryRevenue }) {
           <>
             <p className="mb-4 text-sm">
               <span className="text-2xl font-semibold tabular-nums">
-                {formatMoney(discounted)}
+                {formatMoney(pppRevenue)}
               </span>{" "}
               <span className="text-muted-foreground">
-                of {formatMoney(total)} came from discounted (PPP) regions
+                of {formatMoney(total)} came from countries in a PPP discount
+                tier
               </span>
             </p>
             <div className="overflow-x-auto">

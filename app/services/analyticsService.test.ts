@@ -838,7 +838,7 @@ describe("getCountryRevenue", () => {
     ).toEqual({
       pppEnabled: true,
       total: 12200,
-      discounted: 6500,
+      pppRevenue: 6500,
       countries: [
         { country: "IN", revenue: 5000, sales: 2, discounted: true },
         { country: "US", revenue: 5000, sales: 1, discounted: false },
@@ -853,7 +853,7 @@ describe("getCountryRevenue", () => {
 
     expect(
       getCountryRevenue(base.instructor.id, base.course.id, "7d")
-    ).toMatchObject({ total: 0, discounted: 0, countries: [] });
+    ).toMatchObject({ total: 0, pppRevenue: 0, countries: [] });
   });
 
   it("is null for someone else's course", () => {
