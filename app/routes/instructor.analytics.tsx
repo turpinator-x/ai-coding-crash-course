@@ -1,6 +1,7 @@
 import {
   Link,
   data,
+  redirect,
   isRouteErrorResponse,
   useNavigation,
   useSearchParams,
@@ -9,6 +10,7 @@ import type { Route } from "./+types/instructor.analytics";
 import {
   CourseDetailSkeleton,
   CourseDetailTab,
+  type CourseDetailData,
 } from "~/components/analytics/course-detail-tab";
 import {
   OverviewSkeleton,
@@ -18,7 +20,7 @@ import {
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
-import { UserRole } from "~/db/schema";
+import { CourseStatus, UserRole } from "~/db/schema";
 import { requireInstructorOrAdmin } from "~/lib/access.server";
 import {
   ANALYTICS_RANGES,
@@ -30,10 +32,15 @@ import {
 } from "~/lib/analytics";
 import { cn } from "~/lib/utils";
 import {
+  getCourseProgress,
   getRevenueOverTime,
   getRevenueSummary,
   needsFirstCourse,
 } from "~/services/analyticsService";
+import {
+  getAllCourses,
+  getCoursesByInstructor,
+} from "~/services/courseService";
 import { getUsersByRole } from "~/services/userService";
 import { AlertTriangle, GraduationCap } from "lucide-react";
 
@@ -53,6 +60,41 @@ function loadOverview(
   return {
     revenue: getRevenueSummary(instructorId, range),
     revenueOverTime: getRevenueOverTime(instructorId, range),
+  };
+}
+
+/**
+ * The Course detail tab for the course in the URL. With none there, it redirects
+ * to the first published one, so the URL always names the course on screen.
+ */
+function loadCourseDetail(
+  instructorId: number | null,
+  searchParams: URLSearchParams
+): CourseDetailData {
+  const courses = (
+    instructorId === null
+      ? getAllCourses()
+      : getCoursesByInstructor(instructorId)
+  ).map(({ id, title, status }) => ({ id, title, status }));
+  const requested = searchParams.get("course");
+
+  if (!requested) {
+    const first =
+      courses.find(({ status }) => status === CourseStatus.Published) ??
+      courses.at(0);
+    if (!first) return { courses, selected: null };
+
+    const params = withAnalyticsParam(searchParams, "course", String(first.id));
+    throw redirect(`/instructor/analytics?${params}`);
+  }
+
+  // Someone else's course gets the same answer as one that doesn't exist.
+  const course = courses.find(({ id }) => String(id) === requested);
+  if (!course) throw data("Course not found.", { status: 404 });
+
+  return {
+    courses,
+    selected: { course, progress: getCourseProgress(course.id) },
   };
 }
 
@@ -89,6 +131,10 @@ export async function loader({ request, url }: Route.LoaderArgs) {
     overview:
       tab === "overview" && !showEmptyState
         ? loadOverview(instructorId, range)
+        : null,
+    courseDetail:
+      tab === "course" && !showEmptyState
+        ? loadCourseDetail(instructorId, url.searchParams)
         : null,
   };
 }
@@ -157,8 +203,14 @@ function FirstCourseEmptyState({
 export default function InstructorAnalytics({
   loaderData,
 }: Route.ComponentProps) {
-  const { isAdmin, instructors, selectedInstructor, showEmptyState, overview } =
-    loaderData;
+  const {
+    isAdmin,
+    instructors,
+    selectedInstructor,
+    showEmptyState,
+    overview,
+    courseDetail,
+  } = loaderData;
   const [searchParams, setSearchParams] = useSearchParams();
   const navigation = useNavigation();
 
@@ -173,7 +225,7 @@ export default function InstructorAnalytics({
   const tab = parseAnalyticsTab(params.get("tab"));
   const range = parseAnalyticsRange(params.get("range"));
 
-  function changeParam(name: "tab" | "instructor", value: string) {
+  function changeParam(name: "tab" | "instructor" | "course", value: string) {
     setSearchParams(withAnalyticsParam(params, name, value), {
       preventScrollReset: true,
     });
@@ -253,7 +305,14 @@ export default function InstructorAnalytics({
             )}
           </TabsContent>
           <TabsContent value="course">
-            {pendingParams ? <CourseDetailSkeleton /> : <CourseDetailTab />}
+            {pendingParams || !courseDetail ? (
+              <CourseDetailSkeleton />
+            ) : (
+              <CourseDetailTab
+                data={courseDetail}
+                onCourseChange={(courseId) => changeParam("course", courseId)}
+              />
+            )}
           </TabsContent>
         </Tabs>
       )}

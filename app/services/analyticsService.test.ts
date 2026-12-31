@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
 import type { AnalyticsRange } from "~/lib/analytics";
@@ -14,6 +15,7 @@ vi.mock("~/db", () => ({
 
 // Import after mock so the module picks up our test db
 import {
+  getCourseProgress,
   getRevenueOverTime,
   getRevenueSummary,
   needsFirstCourse,
@@ -282,5 +284,370 @@ describe("analyticsService", () => {
 
       expect(needsFirstCourse(veteran.id)).toBe(false);
     });
+  });
+
+  describe("getCourseProgress", () => {
+    /** Adds one module per entry, each with that many lessons, in order. */
+    function createLessons(courseId: number, lessonsPerModule: number[]) {
+      return lessonsPerModule.flatMap((lessonCount, moduleIndex) => {
+        const module = testDb
+          .insert(schema.modules)
+          .values({
+            courseId,
+            title: `Module ${moduleIndex + 1}`,
+            position: moduleIndex + 1,
+          })
+          .returning()
+          .get();
+
+        return Array.from({ length: lessonCount }, (_, lessonIndex) =>
+          testDb
+            .insert(schema.lessons)
+            .values({
+              moduleId: module.id,
+              title: `Lesson ${moduleIndex + 1}.${lessonIndex + 1}`,
+              position: lessonIndex + 1,
+            })
+            .returning()
+            .get()
+        );
+      });
+    }
+
+    let studentCount = 0;
+
+    function enrollStudent(courseId: number, completedAt?: string) {
+      studentCount += 1;
+      const student = testDb
+        .insert(schema.users)
+        .values({
+          name: `Student ${studentCount}`,
+          email: `student.${studentCount}@example.com`,
+          role: schema.UserRole.Student,
+        })
+        .returning()
+        .get();
+      testDb
+        .insert(schema.enrollments)
+        .values({ userId: student.id, courseId, completedAt })
+        .run();
+      return student;
+    }
+
+    function recordProgress(
+      userId: number,
+      lessons: { id: number }[],
+      status = schema.LessonProgressStatus.Completed
+    ) {
+      for (const lesson of lessons) {
+        testDb
+          .insert(schema.lessonProgress)
+          .values({ userId, lessonId: lesson.id, status })
+          .run();
+      }
+    }
+
+    it("averages progress over everyone enrolled, separately from who finished", () => {
+      const lessons = createLessons(base.course.id, [2, 2]);
+      recordProgress(enrollStudent(base.course.id).id, lessons);
+      recordProgress(enrollStudent(base.course.id).id, lessons.slice(0, 3));
+      recordProgress(enrollStudent(base.course.id).id, lessons.slice(0, 1));
+      enrollStudent(base.course.id);
+
+      // 100%, 75%, 25% and 0% average to 50%, but only 1 of 4 (25%) finished.
+      expect(getCourseProgress(base.course.id)).toMatchObject({
+        enrolled: 4,
+        averageProgress: 0.5,
+        finished: 1,
+      });
+    });
+
+    it("counts lessons equally, however long they are", () => {
+      const [short, long] = createLessons(base.course.id, [2]);
+      for (const [lesson, durationMinutes] of [
+        [short, 1],
+        [long, 99],
+      ] as const) {
+        testDb
+          .update(schema.lessons)
+          .set({ durationMinutes })
+          .where(eq(schema.lessons.id, lesson.id))
+          .run();
+      }
+      recordProgress(enrollStudent(base.course.id).id, [short]);
+
+      expect(getCourseProgress(base.course.id).averageProgress).toBe(0.5);
+    });
+
+    it("does not count lessons in progress as completed", () => {
+      const lessons = createLessons(base.course.id, [2]);
+      const student = enrollStudent(base.course.id);
+      recordProgress(student.id, lessons.slice(0, 1));
+      recordProgress(
+        student.id,
+        lessons.slice(1),
+        schema.LessonProgressStatus.InProgress
+      );
+
+      expect(getCourseProgress(base.course.id)).toMatchObject({
+        averageProgress: 0.5,
+        finished: 0,
+      });
+    });
+
+    it("counts an enrolment marked complete as finished", () => {
+      const lessons = createLessons(base.course.id, [2]);
+      const marked = enrollStudent(base.course.id, "2026-06-01T09:00:00.000Z");
+      recordProgress(marked.id, lessons.slice(0, 1));
+
+      expect(getCourseProgress(base.course.id)).toMatchObject({
+        averageProgress: 0.5,
+        finished: 1,
+      });
+    });
+
+    it("ignores other courses, people no longer enrolled, and repeated rows", () => {
+      const lessons = createLessons(base.course.id, [2]);
+      const otherCourse = createCourse(base.instructor.id, "second");
+      const otherLessons = createLessons(otherCourse.id, [3]);
+      const student = enrollStudent(base.course.id);
+      recordProgress(student.id, lessons.slice(0, 1));
+      recordProgress(student.id, lessons.slice(0, 1));
+      recordProgress(student.id, otherLessons);
+      testDb
+        .insert(schema.enrollments)
+        .values({ userId: student.id, courseId: base.course.id })
+        .run();
+      // Unenrolling leaves lesson progress behind.
+      recordProgress(base.user.id, lessons);
+
+      expect(getCourseProgress(base.course.id)).toMatchObject({
+        enrolled: 1,
+        averageProgress: 0.5,
+        finished: 0,
+      });
+    });
+
+    it("has no average for a course with no students or no lessons", () => {
+      expect(getCourseProgress(base.course.id)).toMatchObject({
+        enrolled: 0,
+        averageProgress: null,
+        finished: 0,
+      });
+
+      enrollStudent(base.course.id);
+
+      expect(getCourseProgress(base.course.id)).toMatchObject({
+        enrolled: 1,
+        averageProgress: null,
+        finished: 0,
+      });
+    });
+
+    /** Enrols a student whose furthest lesson is `lessons[lessonNumber - 1]`. */
+    function enrollStoppedAt(
+      courseId: number,
+      lessons: { id: number }[],
+      lessonNumber: number
+    ) {
+      const student = enrollStudent(courseId);
+      recordProgress(student.id, lessons.slice(0, lessonNumber));
+      return student;
+    }
+
+    function getFunnel(courseId: number) {
+      const { modules, largestDropLessonId } = getCourseProgress(courseId);
+      const lessons = modules.flatMap((module) => module.lessons);
+      return {
+        modules,
+        lessons,
+        largestDropLessonId,
+        reached: lessons.map((lesson) => lesson.reached),
+        drops: lessons.map((lesson) => lesson.drop),
+      };
+    }
+
+    it("counts who got at least as far as each lesson, and who was lost entering it", () => {
+      const lessons = createLessons(base.course.id, [2, 2]);
+      for (const stop of [0, 1, 3, 4]) {
+        enrollStoppedAt(base.course.id, lessons, stop);
+      }
+
+      const { reached, drops } = getFunnel(base.course.id);
+
+      expect(reached).toEqual([3, 2, 2, 1]);
+      // The first drop is the student who never started.
+      expect(drops).toEqual([1, 1, 0, 1]);
+    });
+
+    it("does not register a skipped lesson as a drop", () => {
+      const lessons = createLessons(base.course.id, [2, 2]);
+      const student = enrollStudent(base.course.id);
+      recordProgress(student.id, [lessons[0], lessons[3]]);
+
+      const { reached, drops } = getFunnel(base.course.id);
+
+      expect(reached).toEqual([1, 1, 1, 1]);
+      expect(drops).toEqual([0, 0, 0, 0]);
+    });
+
+    it("counts a lesson in progress as reached, but not one marked not started", () => {
+      const lessons = createLessons(base.course.id, [3]);
+      const student = enrollStudent(base.course.id);
+      const { InProgress, NotStarted } = schema.LessonProgressStatus;
+      recordProgress(student.id, lessons.slice(0, 1));
+      recordProgress(student.id, lessons.slice(1, 2), InProgress);
+      recordProgress(student.id, lessons.slice(2), NotStarted);
+
+      expect(getFunnel(base.course.id).reached).toEqual([1, 1, 0]);
+    });
+
+    it("subtotals each module by who reached it but not the next", () => {
+      const lessons = createLessons(base.course.id, [2, 2]);
+      for (const stop of [0, 1, 2, 3, 4]) {
+        enrollStoppedAt(base.course.id, lessons, stop);
+      }
+
+      // Stalling on a module's last lesson counts against that module.
+      expect(getFunnel(base.course.id).modules).toMatchObject([
+        { title: "Module 1", reached: 4, drop: 2 },
+        { title: "Module 2", reached: 2, drop: 1 },
+      ]);
+    });
+
+    it("measures the last module by who reached it without finishing", () => {
+      const lessons = createLessons(base.course.id, [1, 2]);
+      // Marked complete without reaching module 2, so not one of its students.
+      const marked = enrollStudent(base.course.id, "2026-06-01T09:00:00.000Z");
+      recordProgress(marked.id, lessons.slice(0, 1));
+      // Reached the end but skipped a lesson, so has not finished.
+      const skipper = enrollStudent(base.course.id);
+      recordProgress(skipper.id, [lessons[0], lessons[2]]);
+
+      expect(getFunnel(base.course.id).modules.at(-1)).toMatchObject({
+        reached: 1,
+        drop: 1,
+      });
+    });
+
+    it("follows course order by position, and leaves out modules with no lessons", () => {
+      const [later] = createLessons(base.course.id, [1, 0]);
+      testDb
+        .update(schema.modules)
+        .set({ position: 9 })
+        .where(eq(schema.modules.id, later.moduleId))
+        .run();
+      const earlier = testDb
+        .insert(schema.modules)
+        .values({ courseId: base.course.id, title: "Intro", position: 0 })
+        .returning()
+        .get();
+      const [second, first] = [2, 1].map((position) =>
+        testDb
+          .insert(schema.lessons)
+          .values({
+            moduleId: earlier.id,
+            title: `Intro ${position}`,
+            position,
+          })
+          .returning()
+          .get()
+      );
+      enrollStoppedAt(base.course.id, [first, second, later], 2);
+
+      const { modules, lessons, reached } = getFunnel(base.course.id);
+
+      expect(modules.map(({ title }) => title)).toEqual(["Intro", "Module 1"]);
+      expect(lessons.map(({ number, title }) => [number, title])).toEqual([
+        [1, "Intro 1"],
+        [2, "Intro 2"],
+        [3, "Lesson 1.1"],
+      ]);
+      expect(reached).toEqual([1, 1, 0]);
+    });
+
+    it("singles out no lesson when the largest drop is shared or nobody dropped", () => {
+      const lessons = createLessons(base.course.id, [3]);
+      enrollStoppedAt(base.course.id, lessons, 3);
+      expect(getFunnel(base.course.id).largestDropLessonId).toBeNull();
+
+      enrollStoppedAt(base.course.id, lessons, 1);
+      expect(getFunnel(base.course.id).largestDropLessonId).toBe(lessons[1].id);
+
+      enrollStoppedAt(base.course.id, lessons, 2);
+      expect(getFunnel(base.course.id).largestDropLessonId).toBeNull();
+    });
+
+    // The cliffs described under "PLANTED DROP-OFF CLIFFS" in scripts/seed.ts,
+    // rebuilt here because importing the seed would wipe the local database.
+    // `stops` is [furthest lesson, students]; 0 means never started.
+    it.each([
+      {
+        course: "Introduction to TypeScript",
+        lessonsPerModule: [3, 4, 4, 5, 3],
+        // prettier-ignore
+        stops: [
+          [0, 1], [2, 1], [3, 1], [4, 1], [5, 1], [8, 9], [12, 1], [13, 4],
+          [16, 1], [18, 1], [19, 6],
+        ],
+        // prettier-ignore
+        reached: [
+          26, 26, 25, 24, 23, 22, 22, 22, 13, 13, 13, 13, 12, 8, 8, 8, 7, 7, 6,
+        ],
+        moduleDrops: [2, 2, 9, 6, 1],
+        cliffs: [
+          { number: 9, drop: 9 },
+          { number: 14, drop: 4 },
+        ],
+      },
+      {
+        course: "Building REST APIs with Node.js",
+        lessonsPerModule: [4, 4, 4, 3, 5],
+        // prettier-ignore
+        stops: [
+          [0, 2], [1, 1], [2, 1], [4, 1], [7, 1], [8, 1], [11, 1], [12, 8],
+          [15, 1], [20, 6],
+        ],
+        // prettier-ignore
+        reached: [
+          21, 20, 19, 19, 18, 18, 18, 17, 16, 16, 16, 15, 7, 7, 7, 6, 6, 6, 6, 6,
+        ],
+        moduleDrops: [3, 2, 9, 1, 0],
+        cliffs: [{ number: 13, drop: 8 }],
+      },
+      {
+        course: "Testing JavaScript Applications",
+        lessonsPerModule: [3, 4, 3],
+        // prettier-ignore
+        stops: [[0, 2], [3, 7], [5, 1], [6, 1], [8, 2], [10, 6]],
+        reached: [17, 17, 17, 10, 10, 9, 8, 8, 6, 6],
+        moduleDrops: [7, 2, 2],
+        cliffs: [{ number: 4, drop: 7 }],
+      },
+    ])(
+      "finds the cliffs planted in $course",
+      ({ lessonsPerModule, stops, reached, moduleDrops, cliffs }) => {
+        const lessons = createLessons(base.course.id, lessonsPerModule);
+        for (const [lessonNumber, students] of stops) {
+          for (let i = 0; i < students; i++) {
+            enrollStoppedAt(base.course.id, lessons, lessonNumber);
+          }
+        }
+
+        const funnel = getFunnel(base.course.id);
+
+        expect(funnel.reached).toEqual(reached);
+        for (let i = 1; i < funnel.reached.length; i++) {
+          expect(funnel.reached[i]).toBeLessThanOrEqual(funnel.reached[i - 1]);
+        }
+        expect(funnel.modules.map(({ drop }) => drop)).toEqual(moduleDrops);
+
+        const largestFirst = [...funnel.lessons].sort(
+          (a, b) => b.drop - a.drop
+        );
+        expect(largestFirst.slice(0, cliffs.length)).toMatchObject(cliffs);
+        expect(funnel.largestDropLessonId).toBe(largestFirst[0].id);
+      }
+    );
   });
 });
