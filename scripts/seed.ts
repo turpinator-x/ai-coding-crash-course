@@ -2197,15 +2197,25 @@ You've completed the Building REST APIs course. You now have the skills to build
 
   const HEARTBEAT_SECONDS = 10;
 
+  /** `from` and `to` are fractions of the lesson's video. */
   function addViewing(
     userId: number,
     lessonId: number,
-    fromSeconds: number,
-    toSeconds: number,
-    endType: "pause" | "ended",
-    startedDaysAgo: number
+    from: number,
+    to: number,
+    endedDaysAgo: number
   ) {
-    const startedAt = Date.now() - startedDaysAgo * DAY_MS;
+    const lesson = db
+      .select()
+      .from(schema.lessons)
+      .where(eq(schema.lessons.id, lessonId))
+      .get();
+    if (!lesson?.videoUrl || !lesson.durationMinutes) return;
+
+    const fromSeconds = Math.round(lesson.durationMinutes * 60 * from);
+    const toSeconds = Math.round(lesson.durationMinutes * 60 * to);
+    const startedAt =
+      Date.now() - endedDaysAgo * DAY_MS - (toSeconds - fromSeconds) * 1000;
     const event = (eventType: string, positionSeconds: number) => ({
       userId,
       lessonId,
@@ -2224,21 +2234,21 @@ You've completed the Building REST APIs course. You now have the skills to build
     ) {
       events.push(event("progress", at));
     }
-    events.push(event(endType, toSeconds));
+    events.push(event(to === 1 ? "ended" : "pause", toSeconds));
 
     db.insert(schema.videoWatchEvents).values(events).run();
   }
 
-  // Emma watching course 1 lesson 1 (8 min video), with a break
-  addViewing(students[0].id, course1LessonIds[0], 0, 180, "pause", 50);
-  addViewing(students[0].id, course1LessonIds[0], 180, 480, "ended", 49);
+  // Emma watching course 1 lesson 1, with a break
+  addViewing(students[0].id, course1LessonIds[0], 0, 0.4, 50.01);
+  addViewing(students[0].id, course1LessonIds[0], 0.4, 1, 50);
 
   // James watching course 1 lesson 1
-  addViewing(students[1].id, course1LessonIds[0], 0, 480, "ended", 45);
+  addViewing(students[1].id, course1LessonIds[0], 0, 1, 45);
 
-  // Liam started watching course 2 lesson 1 but stopped mid-way
-  addViewing(students[3].id, course2LessonIds[0], 0, 300, "pause", 22);
-  addViewing(students[3].id, course2LessonIds[0], 150, 360, "pause", 21);
+  // Liam stopped part way through course 2 lesson 1, then finished it
+  addViewing(students[3].id, course2LessonIds[0], 0, 0.5, 23);
+  addViewing(students[3].id, course2LessonIds[0], 0.25, 1, 22);
 
   // ─── Purchases ───
   // Individual purchases for enrolled students
@@ -2353,7 +2363,7 @@ You've completed the Building REST APIs course. You now have the skills to build
   // Olivia already has an enrollment for course 2 from the enrollments section above
   db.update(schema.coupons)
     .set({
-      redeemedByUserId: students[2].id,
+      redeemedByUserId: userId("olivia.martinez@student.dev"),
       redeemedAt: daysAgo(30),
     })
     .where(eq(schema.coupons.id, seededCoupons[0].id))
@@ -2362,7 +2372,7 @@ You've completed the Building REST APIs course. You now have the skills to build
   // Liam already has an enrollment for course 2 from the enrollments section above
   db.update(schema.coupons)
     .set({
-      redeemedByUserId: students[3].id,
+      redeemedByUserId: userId("liam.thompson@student.dev"),
       redeemedAt: daysAgo(25),
     })
     .where(eq(schema.coupons.id, seededCoupons[1].id))
@@ -2395,7 +2405,7 @@ You've completed the Building REST APIs course. You now have the skills to build
   }
 
   function buyTeamSeats(
-    teamKey: string,
+    teamKey: TeamKey,
     teamId: number,
     buyerId: number,
     courseKey: CourseKey,
@@ -2453,6 +2463,12 @@ You've completed the Building REST APIs course. You now have the skills to build
 
   // ─── Roster purchases, enrollments, progress and watching ───
 
+  const quizzesWithOptions = [
+    { quiz: quiz1, options: quiz1OptionIds },
+    { quiz: quiz2, options: quiz2OptionIds },
+    { quiz: quiz3, options: quiz3OptionIds },
+  ];
+
   roster.forEach(([name, country, holdings], studentIndex) => {
     const studentId = userId(emailFor(name));
 
@@ -2500,65 +2516,49 @@ You've completed the Building REST APIs course. You now have the skills to build
       lessonIds.slice(0, reached).forEach((lessonId, position) => {
         if (skips?.includes(position)) return;
         // The lesson a student stalled on is still open.
-        if (!finished && position === reached - 1) {
+        const stalled = !finished && position === reached - 1;
+        if (stalled) {
           markInProgress(studentId, lessonId);
         } else {
           markComplete(studentId, lessonId, reachedAgo(position));
         }
         // Watch history for the last two lessons only, to keep the seed quick.
         if (position >= reached - 2) {
-          const stalled = !finished && position === reached - 1;
           addViewing(
             studentId,
             lessonId,
             0,
-            stalled ? 200 : 480,
-            stalled ? "pause" : "ended",
+            stalled ? 0.4 : 1,
             reachedAgo(position)
           );
         }
       });
 
       // Quizzes on lessons the student got past; some fail first and retry.
-      const quizzesByLesson = [
-        {
-          quizId: quiz1.id,
-          lessonId: course1LessonIds[2],
-          options: quiz1OptionIds,
-        },
-        {
-          quizId: quiz2.id,
-          lessonId: course1LessonIds[7],
-          options: quiz2OptionIds,
-        },
-        {
-          quizId: quiz3.id,
-          lessonId: course2LessonIds[2],
-          options: quiz3OptionIds,
-        },
-      ];
-      for (const quiz of quizzesByLesson) {
+      for (const { quiz, options } of quizzesWithOptions) {
         const position = lessonIds.indexOf(quiz.lessonId);
         if (position === -1 || position >= reached) continue;
-        const questions = new Set(quiz.options.map((o) => o.questionId)).size;
-        const all = Array.from({ length: questions }, (_, i) => i);
+        if (skips?.includes(position)) continue;
+        const questions = new Set(options.map((o) => o.questionId)).size;
+        const allCorrect = Array.from({ length: questions }, (_, i) => i);
         const failsFirst = (studentIndex + position) % 3 === 0;
         if (failsFirst) {
+          // A quarter of an hour before the retry.
           recordQuizAttempt(
             studentId,
-            quiz.quizId,
-            quiz.options,
+            quiz.id,
+            options,
             [0],
-            reachedAgo(position)
+            reachedAgo(position) + 0.01
           );
         }
         // One in five who fail never come back.
         if (!failsFirst || studentIndex % 5 !== 0) {
           recordQuizAttempt(
             studentId,
-            quiz.quizId,
-            quiz.options,
-            all,
+            quiz.id,
+            options,
+            allCorrect,
             reachedAgo(position)
           );
         }
