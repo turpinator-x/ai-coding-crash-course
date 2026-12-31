@@ -461,7 +461,7 @@ export default function InstructorAnalytics({
               <TabsTrigger value="overview">Overview</TabsTrigger>
               <TabsTrigger value="course">Course detail</TabsTrigger>
             </TabsList>
-            <div className="flex gap-1" role="group" aria-label="Time range">
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Time range">
               {ANALYTICS_RANGES.map((option) => (
                 <Button
                   key={option}
