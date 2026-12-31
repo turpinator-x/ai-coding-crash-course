@@ -1,6 +1,15 @@
-import { and, eq, gte, isNotNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, isNotNull, or, sql } from "drizzle-orm";
 import { db } from "~/db";
-import { courses, CourseStatus, purchases } from "~/db/schema";
+import {
+  courses,
+  CourseStatus,
+  enrollments,
+  lessonProgress,
+  LessonProgressStatus,
+  lessons,
+  modules,
+  purchases,
+} from "~/db/schema";
 import { PLATFORM_FEE_RATE, type AnalyticsRange } from "~/lib/analytics";
 
 // ─── Analytics Service ───
@@ -118,4 +127,138 @@ export function needsFirstCourse(instructorId: number): boolean {
     .get();
 
   return activeCourse === undefined;
+}
+
+/**
+ * How far each enrolled student has got, one row per student. Lessons are
+ * counted course-wide from 1, so `furthest` is comparable across modules; it is
+ * 0 for someone who has not started.
+ */
+function getStudentStandings(courseId: number) {
+  const courseLessons = db
+    .select({
+      id: lessons.id,
+      number:
+        sql<number>`row_number() over (order by ${modules.position}, ${modules.id}, ${lessons.position}, ${lessons.id})`.as(
+          "number"
+        ),
+    })
+    .from(lessons)
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .where(eq(modules.courseId, courseId))
+    .as("course_lessons");
+
+  return db
+    .select({
+      completed: sql<number>`count(distinct case when ${lessonProgress.status} = ${LessonProgressStatus.Completed} then ${courseLessons.id} end)`,
+      furthest: sql<number>`coalesce(max(case when ${lessonProgress.status} in (${LessonProgressStatus.InProgress}, ${LessonProgressStatus.Completed}) then ${courseLessons.number} end), 0)`,
+      markedComplete: sql<number>`max(${enrollments.completedAt} is not null)`,
+    })
+    .from(enrollments)
+    .leftJoin(lessonProgress, eq(lessonProgress.userId, enrollments.userId))
+    .leftJoin(courseLessons, eq(courseLessons.id, lessonProgress.lessonId))
+    .where(eq(enrollments.courseId, courseId))
+    .groupBy(enrollments.userId)
+    .all();
+}
+
+/**
+ * Whether a course's enrolled students are finishing it, and where they stop.
+ * All time only: lesson progress has no start date, so it cannot be limited to
+ * a range.
+ *
+ * - averageProgress is a fraction from 0 to 1, or null when there are no
+ *   students or no lessons to average.
+ * - finished counts students with every lesson completed, or whose enrolment is
+ *   marked complete.
+ * - A lesson's `reached` counts students who got at least that far, so it only
+ *   ever descends. Its `drop` is how many of the previous lesson's students
+ *   (for the first lesson, of everyone enrolled) did not reach it.
+ * - A module's `drop` is how many reached it but not the next module or, for
+ *   the last one, have not finished the course.
+ * - largestDropLessonId is null when no single lesson has the largest drop.
+ */
+export function getCourseProgress(courseId: number) {
+  const courseLessons = db
+    .select({
+      id: lessons.id,
+      title: lessons.title,
+      moduleId: modules.id,
+      moduleTitle: modules.title,
+    })
+    .from(lessons)
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .where(eq(modules.courseId, courseId))
+    .orderBy(
+      asc(modules.position),
+      asc(modules.id),
+      asc(lessons.position),
+      asc(lessons.id)
+    )
+    .all();
+  const lessonCount = courseLessons.length;
+
+  const students = getStudentStandings(courseId).map((standing) => ({
+    ...standing,
+    finished:
+      standing.markedComplete === 1 ||
+      (lessonCount > 0 && standing.completed === lessonCount),
+  }));
+  const enrolled = students.length;
+  const completedLessons = students.reduce(
+    (total, { completed }) => total + completed,
+    0
+  );
+
+  const funnelLessons = courseLessons.map((lesson, index) => ({
+    ...lesson,
+    number: index + 1,
+    reached: students.filter(({ furthest }) => furthest > index).length,
+    drop: students.filter(({ furthest }) => furthest === index).length,
+  }));
+
+  // From the lessons rather than the modules table, so a module with no lessons
+  // is left out: nobody can reach it.
+  const lessonsByModule = [
+    ...new Set(funnelLessons.map(({ moduleId }) => moduleId)),
+  ].map((id) => funnelLessons.filter(({ moduleId }) => moduleId === id));
+  const funnelModules = lessonsByModule.map((moduleLessons, index) => {
+    const [first] = moduleLessons;
+    const next = lessonsByModule[index + 1]?.[0];
+
+    return {
+      id: first.moduleId,
+      title: first.moduleTitle,
+      reached: first.reached,
+      drop: next
+        ? first.reached - next.reached
+        : students.filter(
+            ({ furthest, finished }) => furthest >= first.number && !finished
+          ).length,
+      lessons: moduleLessons.map(({ id, title, number, reached, drop }) => ({
+        id,
+        title,
+        number,
+        reached,
+        drop,
+      })),
+    };
+  });
+
+  const largestDrop = Math.max(0, ...funnelLessons.map(({ drop }) => drop));
+  const largestDropLessons = funnelLessons.filter(
+    ({ drop }) => drop > 0 && drop === largestDrop
+  );
+
+  return {
+    enrolled,
+    averageProgress:
+      enrolled > 0 && lessonCount > 0
+        ? completedLessons / (enrolled * lessonCount)
+        : null,
+    finished: students.filter(({ finished }) => finished).length,
+    modules: funnelModules,
+    largestDropLessonId:
+      largestDropLessons.length === 1 ? largestDropLessons[0].id : null,
+  };
 }
