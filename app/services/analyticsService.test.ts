@@ -13,12 +13,14 @@ vi.mock("~/db", () => ({
 
 import {
   getAudience,
+  getCourseProgress,
   getCourseRatings,
   getRevenueOverview,
   getStudentRevenue,
   getTopBuyers,
   getUnansweredQuestionCount,
   hasPublishedCourses,
+  listCourses,
 } from "~/services/analyticsService";
 
 function addInstructor(email: string) {
@@ -540,5 +542,184 @@ describe("getCourseRatings", () => {
 
   it("is empty when nothing is rated", () => {
     expect(getCourseRatings(base.instructor.id, "all")).toEqual([]);
+  });
+});
+
+/** Adds one module per entry, with that many lessons. Returns lesson ids in course order. */
+function addLessons(courseId: number, ...perModule: number[]) {
+  return perModule.flatMap((lessonCount, m) => {
+    const courseModule = testDb
+      .insert(schema.modules)
+      .values({ courseId, title: `Module ${m + 1}`, position: m + 1 })
+      .returning()
+      .get();
+    return Array.from(
+      { length: lessonCount },
+      (_, i) =>
+        testDb
+          .insert(schema.lessons)
+          .values({
+            moduleId: courseModule.id,
+            title: `Lesson ${m + 1}.${i + 1}`,
+            position: i + 1,
+          })
+          .returning()
+          .get().id
+    );
+  });
+}
+
+function progress(
+  userId: number,
+  lessonId: number,
+  status = schema.LessonProgressStatus.Completed
+) {
+  testDb
+    .insert(schema.lessonProgress)
+    .values({ userId, lessonId, status })
+    .run();
+}
+
+/** An enrolled student who completed the lessons at these positions. */
+function learner(name: string, lessonIds: number[], ...positions: number[]) {
+  const student = addStudent(`${name}@x.com`);
+  enroll(student.id, base.course.id);
+  for (const position of positions) progress(student.id, lessonIds[position]);
+  return student;
+}
+
+function funnel() {
+  return getCourseProgress(base.instructor.id, base.course.id)!.modules.flatMap(
+    (m) => m.lessons.map((l) => l.reached)
+  );
+}
+
+describe("getCourseProgress funnel", () => {
+  it("counts students who got at least as far as each lesson, descending", () => {
+    const ids = addLessons(base.course.id, 2, 2);
+    learner("ann", ids, 0, 1, 2, 3);
+    learner("bob", ids, 0);
+    learner("cat", ids, 0, 1, 2);
+    learner("dan", ids);
+
+    expect(funnel()).toEqual([3, 2, 2, 1]);
+  });
+
+  it("does not register a skipped lesson as a drop", () => {
+    const ids = addLessons(base.course.id, 3);
+    learner("ann", ids, 0, 2);
+    learner("bob", ids, 2);
+
+    expect(funnel()).toEqual([2, 2, 2]);
+  });
+
+  it("counts a lesson in progress as reached, but not one not started", () => {
+    const ids = addLessons(base.course.id, 3);
+    const ann = learner("ann", ids, 0);
+    progress(ann.id, ids[1], schema.LessonProgressStatus.InProgress);
+    progress(ann.id, ids[2], schema.LessonProgressStatus.NotStarted);
+
+    expect(funnel()).toEqual([1, 1, 0]);
+  });
+
+  it("orders lessons by module, then position, and reports each drop", () => {
+    const ids = addLessons(base.course.id, 2, 2);
+    learner("ann", ids, 0, 1, 2, 3);
+    learner("bob", ids, 0);
+    learner("cat", ids, 0);
+    learner("dan", ids);
+
+    expect(
+      getCourseProgress(base.instructor.id, base.course.id)!.modules
+    ).toMatchObject([
+      {
+        title: "Module 1",
+        reached: 3,
+        drop: 3,
+        lessons: [
+          { title: "Lesson 1.1", reached: 3, drop: 1 },
+          { title: "Lesson 1.2", reached: 1, drop: 2 },
+        ],
+      },
+      {
+        title: "Module 2",
+        reached: 1,
+        drop: 0,
+        lessons: [
+          { reached: 1, drop: 0 },
+          { reached: 1, drop: 0 },
+        ],
+      },
+    ]);
+  });
+
+  it("ignores progress from people who are not enrolled", () => {
+    const ids = addLessons(base.course.id, 2);
+    learner("ann", ids, 0);
+    progress(base.user.id, ids[1]);
+
+    expect(funnel()).toEqual([1, 0]);
+  });
+});
+
+describe("getCourseProgress headline figures", () => {
+  it("averages lessons completed, apart from how many finished", () => {
+    const ids = addLessons(base.course.id, 4);
+    learner("ann", ids, 0, 1, 2, 3);
+    learner("bob", ids, 0, 1, 2);
+    learner("cat", ids, 0, 1, 2);
+    const dan = learner("dan", ids);
+    progress(dan.id, ids[0], schema.LessonProgressStatus.InProgress);
+
+    // (100 + 75 + 75 + 0) / 4 = 62.5
+    expect(getCourseProgress(base.instructor.id, base.course.id)).toMatchObject(
+      { students: 4, averageProgress: 63, finished: 1 }
+    );
+  });
+
+  it("also counts an enrolment marked complete as finished", () => {
+    const ids = addLessons(base.course.id, 2);
+    learner("ann", ids, 1);
+    testDb
+      .update(schema.enrollments)
+      .set({ completedAt: "2026-06-01T00:00:00.000Z" })
+      .run();
+
+    expect(getCourseProgress(base.instructor.id, base.course.id)).toMatchObject(
+      { finished: 1, averageProgress: 50 }
+    );
+  });
+
+  it("has no average without students or without lessons", () => {
+    expect(getCourseProgress(base.instructor.id, base.course.id)).toMatchObject(
+      { students: 0, averageProgress: null, finished: 0 }
+    );
+
+    enroll(base.user.id, base.course.id);
+    expect(getCourseProgress(base.instructor.id, base.course.id)).toMatchObject(
+      { students: 1, averageProgress: null, finished: 0 }
+    );
+  });
+
+  it("is null for a course the instructor does not own", () => {
+    const other = addInstructor("other@example.com");
+
+    expect(getCourseProgress(other.id, base.course.id)).toBeNull();
+    expect(getCourseProgress(null, base.course.id)).not.toBeNull();
+  });
+});
+
+describe("listCourses", () => {
+  it("lists the instructor's courses, published first then by title", () => {
+    addCourse(base.instructor.id, "aaa-draft", schema.CourseStatus.Draft);
+    addCourse(base.instructor.id, "zzz");
+    addCourse(addInstructor("other@example.com").id, "other-course");
+
+    expect(listCourses(base.instructor.id).map((c) => c.title)).toEqual([
+      "Test Course",
+      "zzz",
+      "aaa-draft",
+    ]);
+    expect(listCourses(null)).toHaveLength(4);
   });
 });

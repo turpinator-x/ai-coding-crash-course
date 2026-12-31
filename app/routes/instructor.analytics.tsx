@@ -13,13 +13,16 @@ import {
 } from "~/lib/analytics";
 import {
   getAudience,
+  getCourseProgress,
   getCourseRatings,
   getRevenueOverview,
   getTopBuyers,
   getUnansweredQuestionCount,
   hasPublishedCourses,
+  listCourses,
 } from "~/services/analyticsService";
 import { getUsersByRole } from "~/services/userService";
+import { CourseDetailPanel } from "~/components/course-detail-panel";
 import { Button } from "~/components/ui/button";
 import {
   Card,
@@ -47,7 +50,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { AlertTriangle, BookOpen } from "lucide-react";
 
 // ─── Instructor Analytics ───
-// All page state (tab, range, instructor) lives in the URL and is read by the
+// All page state (tab, range, instructor, course) lives in the URL and is read by the
 // loader. The arithmetic lives in analyticsService.
 
 const ALL_INSTRUCTORS = "all";
@@ -93,7 +96,27 @@ export async function loader({ request }: Route.LoaderArgs) {
       }
     : null;
 
-  return { tab, range, isAdmin, instructors, instructorId, overview };
+  // A course that isn't in the list (someone else's, or left over from another
+  // instructor) falls back to the first one.
+  const courses = listCourses(instructorId);
+  const requestedCourse = searchParams.get("course");
+  const courseId =
+    (courses.find((c) => String(c.id) === requestedCourse) ?? courses[0])?.id ??
+    null;
+  const progress =
+    courseId === null ? null : getCourseProgress(instructorId, courseId);
+
+  return {
+    tab,
+    range,
+    isAdmin,
+    instructors,
+    instructorId,
+    overview,
+    courses,
+    courseId,
+    progress,
+  };
 }
 
 type Revenue = ReturnType<typeof getRevenueOverview>;
@@ -368,8 +391,17 @@ function RatingsPanel({ ratings }: { ratings: CourseRatings }) {
 export default function InstructorAnalytics({
   loaderData,
 }: Route.ComponentProps) {
-  const { tab, range, isAdmin, instructors, instructorId, overview } =
-    loaderData;
+  const {
+    tab,
+    range,
+    isAdmin,
+    instructors,
+    instructorId,
+    overview,
+    courses,
+    courseId,
+    progress,
+  } = loaderData;
   const [, setSearchParams] = useSearchParams();
 
   function setParam(key: string, value: string) {
@@ -463,11 +495,12 @@ export default function InstructorAnalytics({
             </div>
           </TabsContent>
           <TabsContent value="course">
-            <Card>
-              <CardContent className="py-12 text-center text-sm text-muted-foreground">
-                Per-course metrics are coming soon.
-              </CardContent>
-            </Card>
+            <CourseDetailPanel
+              courses={courses}
+              courseId={courseId}
+              progress={progress}
+              onSelectCourse={(value) => setParam("course", value)}
+            />
           </TabsContent>
         </Tabs>
       )}

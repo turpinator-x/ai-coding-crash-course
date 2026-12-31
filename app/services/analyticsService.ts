@@ -6,6 +6,7 @@ import {
   desc,
   eq,
   gte,
+  inArray,
   isNull,
   sql,
   sum,
@@ -15,9 +16,13 @@ import {
   coupons,
   courses,
   enrollments,
+  lessonProgress,
+  lessons,
+  modules,
   purchases,
   users,
   CourseStatus,
+  LessonProgressStatus,
 } from "~/db/schema";
 import { getUnansweredQuestions } from "~/services/commentService";
 import { getCourseRatingSummaries } from "~/services/courseRatingService";
@@ -307,4 +312,155 @@ export function hasPublishedCourses(instructorId: number | null) {
       .limit(1)
       .get() !== undefined
   );
+}
+
+/** Every course the instructor owns, published ones first. */
+export function listCourses(instructorId: number | null) {
+  return db
+    .select({ id: courses.id, title: courses.title })
+    .from(courses)
+    .where(ownedBy(instructorId))
+    .orderBy(
+      sql`${courses.status} != ${CourseStatus.Published}`,
+      asc(courses.title)
+    )
+    .all();
+}
+
+/** The course's lessons in teaching order, numbered from 1. */
+function orderedLessons(courseId: number) {
+  return db
+    .select({
+      lessonId: sql<number>`${lessons.id}`.as("outline_lesson_id"),
+      title: sql<string>`${lessons.title}`.as("lesson_title"),
+      moduleId: sql<number>`${modules.id}`.as("module_id"),
+      moduleTitle: sql<string>`${modules.title}`.as("module_title"),
+      ordinal:
+        sql<number>`row_number() over (order by ${modules.position}, ${modules.id}, ${lessons.position}, ${lessons.id})`.as(
+          "ordinal"
+        ),
+    })
+    .from(lessons)
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .where(eq(modules.courseId, courseId))
+    .as("ordered_lessons");
+}
+
+/**
+ * How far enrolled students got through one course, all time: lesson progress
+ * has no start timestamp, so it cannot be cut to a range. Null if the course is
+ * not the instructor's.
+ *
+ * A lesson's `reached` counts students who got at least that far (started or
+ * completed it, or anything later), so the series only descends. `drop` is how
+ * many were lost entering it; for the first lesson, those who never started.
+ */
+export function getCourseProgress(
+  instructorId: number | null,
+  courseId: number
+) {
+  const course = db
+    .select({ id: courses.id })
+    .from(courses)
+    .where(and(eq(courses.id, courseId), ownedBy(instructorId)))
+    .get();
+  if (!course) return null;
+
+  const ordered = orderedLessons(courseId);
+  const outline = db.select().from(ordered).orderBy(asc(ordered.ordinal)).all();
+
+  const enrolled = db
+    .select({
+      userId: enrollments.userId,
+      completedAt: enrollments.completedAt,
+    })
+    .from(enrollments)
+    .where(eq(enrollments.courseId, courseId))
+    .all();
+
+  const perStudent = db
+    .select({
+      userId: lessonProgress.userId,
+      furthest: sql<number>`max(${ordered.ordinal})`,
+      completed: sql<number>`count(distinct case when ${lessonProgress.status} = ${LessonProgressStatus.Completed} then ${lessonProgress.lessonId} end)`,
+    })
+    .from(lessonProgress)
+    .innerJoin(ordered, eq(ordered.lessonId, lessonProgress.lessonId))
+    .where(
+      and(
+        inArray(lessonProgress.status, [
+          LessonProgressStatus.InProgress,
+          LessonProgressStatus.Completed,
+        ]),
+        inArray(
+          lessonProgress.userId,
+          db
+            .select({ userId: enrollments.userId })
+            .from(enrollments)
+            .where(eq(enrollments.courseId, courseId))
+        )
+      )
+    )
+    .groupBy(lessonProgress.userId)
+    .all();
+
+  const byUser = new Map(perStudent.map((row) => [row.userId, row]));
+  const marked = new Set(
+    enrolled.filter((e) => e.completedAt !== null).map((e) => e.userId)
+  );
+  const studentIds = [...new Set(enrolled.map((e) => e.userId))];
+  const students = studentIds.length;
+
+  const finished = studentIds.filter(
+    (id) =>
+      marked.has(id) ||
+      (outline.length > 0 && byUser.get(id)?.completed === outline.length)
+  ).length;
+
+  const completedTotal = perStudent.reduce(
+    (total, row) => total + row.completed,
+    0
+  );
+  const averageProgress =
+    students && outline.length
+      ? Math.round((completedTotal * 100) / (students * outline.length))
+      : null;
+
+  const courseModules: {
+    id: number;
+    title: string;
+    reached: number;
+    drop: number;
+    lessons: { id: number; title: string; reached: number; drop: number }[];
+  }[] = [];
+  let previous = students;
+
+  for (const lesson of outline) {
+    const reached = perStudent.filter(
+      (row) => row.furthest >= lesson.ordinal
+    ).length;
+    const drop = previous - reached;
+    previous = reached;
+
+    let current = courseModules.at(-1);
+    if (current?.id !== lesson.moduleId) {
+      current = {
+        id: lesson.moduleId,
+        title: lesson.moduleTitle,
+        reached,
+        drop: 0,
+        lessons: [],
+      };
+      courseModules.push(current);
+    }
+    current.drop += drop;
+    current.lessons.push({
+      id: lesson.lessonId,
+      title: lesson.title,
+      reached,
+      drop,
+    });
+  }
+
+  return { students, averageProgress, finished, modules: courseModules };
 }
