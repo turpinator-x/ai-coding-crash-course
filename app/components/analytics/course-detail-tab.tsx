@@ -351,11 +351,12 @@ function RevenueByCountry({
 
   if (countries.length === 0) {
     return range === "all" ? (
-      <EmptyCard title="No sales yet">
-        Revenue by country appears here after this course&apos;s first sale.
+      <EmptyCard title="No paid sales yet">
+        Revenue by country appears here after this course&apos;s first paid
+        sale.
       </EmptyCard>
     ) : (
-      <EmptyCard title="No sales in this range">
+      <EmptyCard title="No paid sales in this range">
         Revenue by country appears here when this course sells. Choose a longer
         range to look further back.
       </EmptyCard>

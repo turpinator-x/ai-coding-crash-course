@@ -5,6 +5,7 @@ import {
   countDistinct,
   desc,
   eq,
+  gt,
   gte,
   inArray,
   isNotNull,
@@ -59,11 +60,20 @@ function getRangeCutoff(range: AnalyticsRange): Date | null {
   return cutoff;
 }
 
-/** Which sales count: the instructor's own courses, inside the range. */
+/**
+ * A free course still records a purchase at checkout. Nobody paid for it, so it
+ * is not a sale and does not make its student a buyer.
+ */
+function isPaid() {
+  return gt(purchases.amountPaid, 0);
+}
+
+/** Which sales count: paid, for the instructor's own courses, in the range. */
 function salesFilter(instructorId: number | null, range: AnalyticsRange) {
   const cutoff = getRangeCutoff(range);
 
   return and(
+    isPaid(),
     instructorId === null ? undefined : eq(courses.instructorId, instructorId),
     cutoff ? gte(purchases.createdAt, cutoff.toISOString()) : undefined
   );
@@ -141,7 +151,7 @@ function enrollmentsFilter(instructorId: number | null, range: AnalyticsRange) {
 /**
  * Distinct people who paid, and distinct people enrolled. Neither contains the
  * other: a team purchase is one buyer with several seats, and redeeming a seat
- * enrols a student who never bought anything.
+ * or joining a free course enrols a student who never paid.
  */
 export function getAudienceCounts(
   instructorId: number | null,
@@ -362,7 +372,8 @@ export function getRatings(instructorId: number | null, range: AnalyticsRange) {
 
 /**
  * Whether an instructor has nothing to analyse yet: no published course, and
- * no sales either, so someone who has archived everything keeps their history.
+ * no purchases either (free ones included), so someone who has archived
+ * everything keeps their history.
  */
 export function needsFirstCourse(instructorId: number): boolean {
   const activeCourse = db
@@ -594,6 +605,7 @@ export function getRevenueByCountry(courseId: number, range: AnalyticsRange) {
     .from(purchases)
     .where(
       and(
+        isPaid(),
         eq(purchases.courseId, courseId),
         cutoff ? gte(purchases.createdAt, cutoff.toISOString()) : undefined
       )

@@ -260,6 +260,12 @@ describe("analyticsService", () => {
         expect(getRevenueOverTime(newcomer.id, range).points).toEqual([]);
       }
     );
+
+    it("plots nothing when every checkout was free", () => {
+      createSale(base.course.id, 0);
+
+      expect(getRevenueOverTime(base.instructor.id, "all").points).toEqual([]);
+    });
   });
 
   // ─── Fixtures for buyers, students and team seats ───
@@ -373,6 +379,16 @@ describe("analyticsService", () => {
       expect(getAudienceCounts(null, "all")).toEqual({
         buyers: 2,
         students: 2,
+      });
+    });
+
+    it("counts someone who checked out a free course as a student, not a buyer", () => {
+      buy(base.user.id, base.course.id, 0);
+      enroll(base.user.id, base.course.id);
+
+      expect(getAudienceCounts(base.instructor.id, "all")).toEqual({
+        buyers: 0,
+        students: 1,
       });
     });
 
@@ -585,6 +601,15 @@ describe("analyticsService", () => {
 
       expect(getTopBuyers(other.id, "all")).toMatchObject([{ spent: 500 }]);
       expect(getTopBuyers(null, "all")).toMatchObject([{ spent: 1_500 }]);
+    });
+
+    it("leaves out people who only checked out free courses", () => {
+      buy(createStudent("Ana").id, base.course.id, 0);
+      buy(base.user.id, base.course.id, 1_000);
+
+      expect(getTopBuyers(base.instructor.id, "all")).toMatchObject([
+        { name: base.user.name, spent: 1_000 },
+      ]);
     });
 
     it("is empty when nothing has sold", () => {
@@ -1358,13 +1383,15 @@ describe("analyticsService", () => {
       expect(getRevenueByCountry(base.course.id, "all").gross).toBe(1_200);
     });
 
-    it("has shares of zero, not NaN, when every sale was free", () => {
-      sellIn("US", 0);
+    it("leaves free checkouts out of the buyers, and out of the list when a country has no others", () => {
+      const ana = enrollStudent(base.course.id);
+      sellIn("US", 5_000);
+      sellIn("US", 0, { userId: ana.id });
+      sellIn("IN", 0, { userId: ana.id });
 
       expect(getRevenueByCountry(base.course.id, "all")).toMatchObject({
-        gross: 0,
-        countries: [{ country: "US", buyers: 1, gross: 0 }],
-        regions: { fullPrice: { gross: 0, share: 0 } },
+        gross: 5_000,
+        countries: [{ country: "US", buyers: 1, gross: 5_000 }],
       });
     });
 

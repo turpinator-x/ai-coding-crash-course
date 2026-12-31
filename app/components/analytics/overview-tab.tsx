@@ -100,7 +100,7 @@ function TopBuyersCard({
             }
             hint={
               range === "all"
-                ? "Your biggest customers are listed here after the first sale."
+                ? "The biggest customers are listed here after the first paid sale."
                 : LONGER_RANGE_HINT
             }
           />
@@ -313,11 +313,13 @@ export function OverviewTab({
             <div className="flex h-64 items-center justify-center">
               <PanelEmpty
                 title={
-                  range === "all" ? "No sales yet" : "No sales in this range"
+                  range === "all"
+                    ? "No paid sales yet"
+                    : "No paid sales in this range"
                 }
                 hint={
                   range === "all"
-                    ? "Revenue appears here after the first sale."
+                    ? "Revenue appears here after the first paid sale."
                     : LONGER_RANGE_HINT
                 }
               />
@@ -336,8 +338,8 @@ export function OverviewTab({
           {audience.buyers > 0
             ? "People who paid. A team purchase counts as one buyer."
             : range === "all"
-              ? "Nobody has bought a course yet."
-              : "Nobody bought a course in this range."}
+              ? "Nobody has paid for a course yet."
+              : "Nobody paid for a course in this range."}
         </StatCard>
         <StatCard
           label="Students enrolled"
