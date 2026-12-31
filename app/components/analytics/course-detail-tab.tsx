@@ -269,7 +269,7 @@ function QuizPassRates({
   if (quizzes.length === 0) {
     return (
       <EmptyCard title="No quizzes in this course">
-        Quizzes are optional. Pass rates appear here if you add one to a lesson.
+        Quizzes are optional. Pass rates appear here once a lesson has one.
       </EmptyCard>
     );
   }
@@ -369,20 +369,20 @@ function RevenueByCountry({
           <h2>Revenue by country</h2>
         </CardTitle>
         <CardDescription>
-          {ANALYTICS_RANGE_LABELS[range]}, {formatMoney(gross)} gross. Countries
-          in purchasing power parity (PPP) tiers 2 to 4 are eligible for
-          discounts. The tier comes from the buyer&apos;s country and does not
-          show whether they paid a discounted price.
+          {ANALYTICS_RANGE_LABELS[range]}, {formatMoney(gross)} gross. Courses
+          can offer a purchasing power parity (PPP) discount to buyers in tiers
+          2 to 4. The tier comes from the buyer&apos;s country and does not show
+          whether they paid a discounted price.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <dl className="grid gap-4 border-b pb-6 sm:grid-cols-3">
           <RegionTotal
-            label="Discount regions (tiers 2–4)"
+            label="Discounted regions (PPP tiers 2–4)"
             {...regions.discounted}
           />
           <RegionTotal
-            label="Full-price region (tier 1)"
+            label="Full-price regions (PPP tier 1)"
             {...regions.fullPrice}
           />
           {countries.some(({ tier }) => tier === null) && (
