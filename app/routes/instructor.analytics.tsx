@@ -195,7 +195,7 @@ function RangeControl({
   );
 }
 
-function FirstCourseEmptyState({
+function NoPublishedCoursesState({
   instructorName,
 }: {
   /** Set when an admin is looking at someone else's page. */
@@ -206,13 +206,13 @@ function FirstCourseEmptyState({
       <GraduationCap className="mb-4 size-12 text-muted-foreground/50" />
       <h2 className="text-lg font-medium">
         {instructorName
-          ? `${instructorName} hasn't published a course yet`
-          : "Publish your first course"}
+          ? `${instructorName} has no published courses`
+          : "You have no published courses"}
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
         {instructorName
-          ? "Their analytics appear once they publish their first course."
-          : "Your revenue and student analytics appear here once a course is live."}
+          ? "Their revenue and student analytics appear here once a course is published."
+          : "Publish a course to see its revenue and student analytics here."}
       </p>
       {!instructorName && (
         <Button asChild className="mt-4">
@@ -301,7 +301,7 @@ export default function InstructorAnalytics({
       </div>
 
       {showEmptyState && !pendingParams ? (
-        <FirstCourseEmptyState
+        <NoPublishedCoursesState
           instructorName={selectedInstructor?.name ?? null}
         />
       ) : (
