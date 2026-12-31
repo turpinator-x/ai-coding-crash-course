@@ -1,6 +1,8 @@
 # Instructor Analytics Dashboard
 
 Status: resolved
+
+> **Archived, historical.** This describes what was planned and built at the time. For how analytics works now, read the code.
 Source: https://github.com/ai-hero-dev/ai-coding-crash-course/issues/4
 
 ## Problem Statement

@@ -10,6 +10,8 @@ Issues and specs for this repo live as markdown files in `.scratch/`.
 - Triage state is recorded as a `Status:` line near the top of each issue file, using one of `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading
 
+- When every ticket in a feature is resolved, move its directory to `.scratch/archive/<feature-slug>/`. Archived files are history, not a description of the code: read them only to learn why something was built that way
+
 ## When a skill says "publish to the issue tracker"
 
 Create a new file under `.scratch/<feature-slug>/` (creating the directory if needed).
