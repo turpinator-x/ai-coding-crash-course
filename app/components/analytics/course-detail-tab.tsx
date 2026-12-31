@@ -8,12 +8,19 @@ import {
 } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { CourseStatus } from "~/db/schema";
-import { cn } from "~/lib/utils";
-import type { getCourseProgress } from "~/services/analyticsService";
+import { ANALYTICS_RANGE_LABELS, type AnalyticsRange } from "~/lib/analytics";
+import { cn, formatMoney } from "~/lib/utils";
+import type {
+  getCourseProgress,
+  getQuizPassRates,
+  getRevenueByCountry,
+} from "~/services/analyticsService";
 
 type CourseProgress = ReturnType<typeof getCourseProgress>;
 type FunnelModule = CourseProgress["modules"][number];
 type FunnelLesson = FunnelModule["lessons"][number];
+type QuizPassRate = ReturnType<typeof getQuizPassRates>[number];
+type CountryRevenue = ReturnType<typeof getRevenueByCountry>;
 
 interface CourseOption {
   id: number;
@@ -24,7 +31,12 @@ interface CourseOption {
 export interface CourseDetailData {
   courses: CourseOption[];
   /** Null only when there are no courses to choose from. */
-  selected: { course: CourseOption; progress: CourseProgress } | null;
+  selected: {
+    course: CourseOption;
+    progress: CourseProgress;
+    quizzes: QuizPassRate[];
+    revenue: CountryRevenue;
+  } | null;
 }
 
 const STATUS_SUFFIX: Record<CourseStatus, string> = {
@@ -35,9 +47,11 @@ const STATUS_SUFFIX: Record<CourseStatus, string> = {
 
 export function CourseDetailTab({
   data,
+  range,
   onCourseChange,
 }: {
   data: CourseDetailData;
+  range: AnalyticsRange;
   onCourseChange: (courseId: string) => void;
 }) {
   const { courses, selected } = data;
@@ -69,6 +83,8 @@ export function CourseDetailTab({
       </label>
 
       <ProgressPanels progress={selected.progress} />
+      <QuizPassRates quizzes={selected.quizzes} range={range} />
+      <RevenueByCountry revenue={selected.revenue} range={range} />
     </div>
   );
 }
@@ -243,6 +259,216 @@ function LessonRow({
   );
 }
 
+function QuizPassRates({
+  quizzes,
+  range,
+}: {
+  quizzes: QuizPassRate[];
+  range: AnalyticsRange;
+}) {
+  if (quizzes.length === 0) {
+    return (
+      <EmptyCard title="No quizzes in this course">
+        Quizzes are optional. Pass rates appear here once a lesson has one.
+      </EmptyCard>
+    );
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2>Quiz pass rates</h2>
+        </CardTitle>
+        <CardDescription>
+          {ANALYTICS_RANGE_LABELS[range]}. Each enrolled student counts once per
+          quiz, by their best attempt in this range, so a retake that passes is
+          a pass.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ul className="space-y-6">
+          {quizzes.map((quiz) => (
+            <QuizRow key={quiz.id} quiz={quiz} range={range} />
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  );
+}
+
+function QuizRow({
+  quiz,
+  range,
+}: {
+  quiz: QuizPassRate;
+  range: AnalyticsRange;
+}) {
+  const { title, lessonTitle, passingScore, students, passed, passRate } = quiz;
+
+  return (
+    <li className="space-y-2 text-sm">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h3 className="font-medium">{title}</h3>
+          <p className="text-muted-foreground">
+            {lessonTitle}. Pass mark {formatPercent(passingScore)}
+          </p>
+        </div>
+        {passRate !== null && (
+          <span className="text-2xl font-bold tabular-nums">
+            {formatPercent(passRate)}
+          </span>
+        )}
+      </div>
+      {passRate === null ? (
+        <p className="text-muted-foreground">
+          {range === "all"
+            ? "No enrolled student has attempted this quiz yet."
+            : "No enrolled student attempted this quiz in this range."}
+        </p>
+      ) : (
+        <>
+          <ShareBar share={passRate} />
+          <p className="text-muted-foreground tabular-nums">
+            {passed} of {students} {students === 1 ? "student" : "students"}{" "}
+            passed
+          </p>
+        </>
+      )}
+    </li>
+  );
+}
+
+function RevenueByCountry({
+  revenue,
+  range,
+}: {
+  revenue: CountryRevenue;
+  range: AnalyticsRange;
+}) {
+  const { gross, countries, regions } = revenue;
+
+  if (countries.length === 0) {
+    return range === "all" ? (
+      <EmptyCard title="No sales yet">
+        Revenue by country appears here after this course&apos;s first sale.
+      </EmptyCard>
+    ) : (
+      <EmptyCard title="No sales in this range">
+        Revenue by country appears here when this course sells. Choose a longer
+        range to look further back.
+      </EmptyCard>
+    );
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2>Revenue by country</h2>
+        </CardTitle>
+        <CardDescription>
+          {ANALYTICS_RANGE_LABELS[range]}, {formatMoney(gross)} gross. Courses
+          can offer a purchasing power parity (PPP) discount to buyers in tiers
+          2 to 4. The tier comes from the buyer&apos;s country and does not show
+          whether they paid a discounted price.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-6">
+        <dl className="grid gap-4 border-b pb-6 sm:grid-cols-3">
+          <RegionTotal
+            label="Discounted regions (PPP tiers 2–4)"
+            {...regions.discounted}
+          />
+          <RegionTotal
+            label="Full-price regions (PPP tier 1)"
+            {...regions.fullPrice}
+          />
+          {countries.some(({ tier }) => tier === null) && (
+            <RegionTotal label="Unknown country" {...regions.unknown} />
+          )}
+        </dl>
+        <ul className="space-y-4 sm:space-y-3">
+          {countries.map((row) => (
+            <CountryRow
+              key={row.country ?? "unknown"}
+              row={row}
+              total={gross}
+            />
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  );
+}
+
+function RegionTotal({
+  label,
+  gross,
+  share,
+}: {
+  label: string;
+  gross: number;
+  share: number;
+}) {
+  return (
+    <div>
+      <dt className="text-sm text-muted-foreground">{label}</dt>
+      <dd className="tabular-nums">
+        <span className="text-2xl font-bold">{formatMoney(gross)}</span>{" "}
+        <span className="text-sm text-muted-foreground">
+          {formatPercent(share)}
+        </span>
+      </dd>
+    </div>
+  );
+}
+
+function CountryRow({
+  row,
+  total,
+}: {
+  row: CountryRevenue["countries"][number];
+  total: number;
+}) {
+  const { name, tier, buyers, gross } = row;
+
+  // On a phone the bar wraps onto its own line under the name and amount.
+  return (
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 text-sm sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_7rem]">
+      <div>
+        <p className="font-medium">{name}</p>
+        <p className="text-muted-foreground">
+          {tier === null ? "No country recorded" : `PPP tier ${tier}`}, {buyers}{" "}
+          {buyers === 1 ? "buyer" : "buyers"}
+        </p>
+      </div>
+      <div className="order-last col-span-2 sm:order-none sm:col-span-1">
+        <ShareBar share={total > 0 ? gross / total : 0} />
+      </div>
+      <span className="text-right font-medium tabular-nums">
+        {formatMoney(gross)}
+      </span>
+    </li>
+  );
+}
+
+function ShareBar({ share }: { share: number }) {
+  return (
+    <div className="h-2 rounded-full bg-muted">
+      <div
+        className="h-2 rounded-full bg-primary"
+        style={{ width: `${share * 100}%` }}
+      />
+    </div>
+  );
+}
+
+function formatPercent(fraction: number) {
+  return `${Math.round(fraction * 100)}%`;
+}
+
 export function CourseDetailSkeleton() {
   return (
     <div className="space-y-6">
@@ -279,6 +505,19 @@ export function CourseDetailSkeleton() {
           ))}
         </CardContent>
       </Card>
+      {[2, 6].map((rows) => (
+        <Card key={rows}>
+          <CardHeader>
+            <Skeleton className="h-4 w-44" />
+            <Skeleton className="h-10 w-full" />
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {Array.from({ length: rows }).map((_, i) => (
+              <Skeleton key={i} className="h-10 w-full" />
+            ))}
+          </CardContent>
+        </Card>
+      ))}
     </div>
   );
 }
