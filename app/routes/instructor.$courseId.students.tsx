@@ -34,7 +34,10 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 
   const user = getUserById(currentUserId);
 
-  if (!user || (user.role !== UserRole.Instructor && user.role !== UserRole.Admin)) {
+  if (
+    !user ||
+    (user.role !== UserRole.Instructor && user.role !== UserRole.Admin)
+  ) {
     throw data("Only instructors and admins can access this page.", {
       status: 403,
     });
@@ -79,7 +82,12 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   }
 
   // Find which lessons have quizzes
-  const lessonQuizzes: { lessonId: number; lessonTitle: string; quizId: number; quizTitle: string }[] = [];
+  const lessonQuizzes: {
+    lessonId: number;
+    lessonTitle: string;
+    quizId: number;
+    quizTitle: string;
+  }[] = [];
   for (const lesson of allCourseLessons) {
     const quiz = getQuizByLessonId(lesson.id);
     if (quiz) {
@@ -95,7 +103,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   // Build student data with progress and quiz scores
   const students = enrolledStudents.map((enrollment) => {
     const studentUser = getUserById(enrollment.userId);
-    const progress = calculateProgress(enrollment.userId, courseId, false, false);
+    const progress = calculateProgress(enrollment.userId, courseId, false);
 
     // Get best quiz attempt for each quiz in this course
     const quizScores = lessonQuizzes.map((lq) => {
@@ -139,9 +147,7 @@ function progressBar(progress: number) {
 
 function quizScoreBadge(score: number | null, passed: boolean | null) {
   if (score === null) {
-    return (
-      <span className="text-xs text-muted-foreground">—</span>
-    );
+    return <span className="text-xs text-muted-foreground">—</span>;
   }
 
   const percentage = Math.round(score * 100);
@@ -174,10 +180,7 @@ export default function InstructorStudentRoster({
           My Courses
         </Link>
         <span className="mx-2">/</span>
-        <Link
-          to={`/instructor/${course.id}`}
-          className="hover:text-foreground"
-        >
+        <Link to={`/instructor/${course.id}`} className="hover:text-foreground">
           {course.title}
         </Link>
         <span className="mx-2">/</span>
@@ -324,18 +327,26 @@ export default function InstructorStudentRoster({
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   let title = "Something went wrong";
-  let message = "An unexpected error occurred while loading the student roster.";
+  let message =
+    "An unexpected error occurred while loading the student roster.";
 
   if (isRouteErrorResponse(error)) {
     if (error.status === 404) {
       title = "Course not found";
-      message = "The course you're looking for doesn't exist or may have been removed.";
+      message =
+        "The course you're looking for doesn't exist or may have been removed.";
     } else if (error.status === 401) {
       title = "Sign in required";
-      message = typeof error.data === "string" ? error.data : "Please select a user from the DevUI panel.";
+      message =
+        typeof error.data === "string"
+          ? error.data
+          : "Please select a user from the DevUI panel.";
     } else if (error.status === 403) {
       title = "Access denied";
-      message = typeof error.data === "string" ? error.data : "You don't have permission to view this roster.";
+      message =
+        typeof error.data === "string"
+          ? error.data
+          : "You don't have permission to view this roster.";
     } else {
       title = `Error ${error.status}`;
       message = typeof error.data === "string" ? error.data : error.statusText;
