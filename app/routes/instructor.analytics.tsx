@@ -233,7 +233,7 @@ function AudiencePanel({ audience }: { audience: Audience }) {
         hint={
           revenuePerStudent === null
             ? "Needs at least one enrolment"
-            : "Average paid for each, counting team seats"
+            : "For those enrolled in this period; a team seat counts as its share"
         }
       />
       <Figure
@@ -324,7 +324,9 @@ function QuestionsPanel({ count }: { count: number }) {
           <>
             <p className="mb-4 text-3xl font-semibold tabular-nums">{count}</p>
             <Button asChild variant="outline" size="sm">
-              <Link to="/instructor/questions">Open the question queue</Link>
+              <Link to="/instructor/questions">
+                Open the full question queue
+              </Link>
             </Button>
           </>
         )}

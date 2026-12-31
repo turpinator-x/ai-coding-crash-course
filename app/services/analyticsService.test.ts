@@ -52,11 +52,12 @@ function addCourse(
 function sell(
   courseId: number,
   amountPaid: number,
-  createdAt = new Date().toISOString()
+  createdAt = new Date().toISOString(),
+  buyerId = base.user.id
 ) {
   testDb
     .insert(schema.purchases)
-    .values({ userId: base.user.id, courseId, amountPaid, createdAt })
+    .values({ userId: buyerId, courseId, amountPaid, createdAt })
     .run();
 }
 
@@ -404,9 +405,9 @@ describe("getTopBuyers", () => {
     const ann = addStudent("ann@x.com");
     sell(base.course.id, 3000);
     sell(second.id, 3000);
-    sellTeam(ann.id, base.course.id, 5000, []);
+    sell(base.course.id, 5000, undefined, ann.id);
     const other = addInstructor("other@example.com");
-    sellTeam(ann.id, addCourse(other.id, "other-course").id, 9900, []);
+    sell(addCourse(other.id, "other-course").id, 9900, undefined, ann.id);
 
     expect(getTopBuyers(base.instructor.id, "all")).toMatchObject([
       { userId: base.user.id, spend: 6000 },
@@ -443,7 +444,7 @@ describe("getTopBuyers", () => {
 
   it("stops at the ten biggest", () => {
     for (let i = 1; i <= 12; i++) {
-      sellTeam(addStudent(`s${i}@x.com`).id, base.course.id, i * 100, []);
+      sell(base.course.id, i * 100, undefined, addStudent(`s${i}@x.com`).id);
     }
 
     const spends = getTopBuyers(base.instructor.id, "all").map((b) => b.spend);
