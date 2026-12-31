@@ -27,6 +27,7 @@ import {
   purchases,
   quizAttempts,
   quizzes,
+  UserRole,
   users,
 } from "~/db/schema";
 import { PLATFORM_FEE_RATE, type AnalyticsRange } from "~/lib/analytics";
@@ -388,6 +389,24 @@ export function getRatings(instructorId: number | null, range: AnalyticsRange) {
       count,
     })),
   };
+}
+
+/**
+ * Everyone an admin can pick: people with the instructor role, and anyone else
+ * who owns a course, since changing a role does not move the courses.
+ */
+export function getInstructorOptions() {
+  return db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(
+      or(
+        eq(users.role, UserRole.Instructor),
+        inArray(users.id, db.select({ id: courses.instructorId }).from(courses))
+      )
+    )
+    .orderBy(users.id)
+    .all();
 }
 
 /**

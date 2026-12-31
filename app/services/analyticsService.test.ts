@@ -18,6 +18,7 @@ import {
   getAudienceCounts,
   getAverageRevenuePerStudent,
   getCourseProgress,
+  getInstructorOptions,
   getQuizPassRates,
   getRatings,
   getRevenueByCountry,
@@ -809,6 +810,22 @@ describe("analyticsService", () => {
         count: 0,
         courses: [],
       });
+    });
+  });
+
+  describe("getInstructorOptions", () => {
+    it("lists instructors, with or without courses, and anyone else who owns one", () => {
+      const newcomer = createInstructor("New Instructor");
+      const former = createStudent("Former Instructor");
+      createCourse(former.id, "first");
+      createCourse(former.id, "second");
+      createStudent("Only A Student");
+
+      expect(getInstructorOptions()).toEqual([
+        { id: base.instructor.id, name: base.instructor.name },
+        { id: newcomer.id, name: "New Instructor" },
+        { id: former.id, name: "Former Instructor" },
+      ]);
     });
   });
 

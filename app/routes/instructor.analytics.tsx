@@ -20,7 +20,7 @@ import {
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
-import { CourseStatus, UserRole } from "~/db/schema";
+import { CourseStatus } from "~/db/schema";
 import { requireInstructorOrAdmin } from "~/lib/access.server";
 import {
   ANALYTICS_RANGES,
@@ -35,6 +35,7 @@ import {
   getAudienceCounts,
   getAverageRevenuePerStudent,
   getCourseProgress,
+  getInstructorOptions,
   getQuizPassRates,
   getRatings,
   getRevenueByCountry,
@@ -49,7 +50,6 @@ import {
   getAllCourses,
   getCoursesByInstructor,
 } from "~/services/courseService";
-import { getUsersByRole } from "~/services/userService";
 import { AlertTriangle, GraduationCap } from "lucide-react";
 
 // ─── Instructor Analytics ───
@@ -125,9 +125,7 @@ export async function loader({ request, url }: Route.LoaderArgs) {
 
   // Only admins may look at someone else; for an instructor the param is
   // ignored. A null instructorId means every instructor.
-  const instructors = isAdmin
-    ? getUsersByRole(UserRole.Instructor).map(({ id, name }) => ({ id, name }))
-    : [];
+  const instructors = isAdmin ? getInstructorOptions() : [];
   const requested = isAdmin ? url.searchParams.get("instructor") : null;
   const selected = instructors.find(({ id }) => String(id) === requested);
 
