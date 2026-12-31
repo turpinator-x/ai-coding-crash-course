@@ -1,6 +1,6 @@
 # Instructor Analytics Dashboard
 
-Status: ready-for-agent
+Status: resolved
 
 Source: https://github.com/ai-hero-dev/ai-coding-crash-course/issues/4
 
