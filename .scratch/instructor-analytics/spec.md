@@ -116,11 +116,13 @@ Admins get the same page with an added instructor picker, so they can view any i
 - Buyers and students are separate metrics and must not be conflated. A team purchase is a single purchase row covering multiple seats, and a person who redeems a seat coupon enrols with no purchase row of their own.
 - Per-student revenue attribution walks from the redeemed coupon back to the originating team purchase. Averaging revenue over enrollees without this walk materially under-reports instructors who sell to teams.
 - The leaderboard ranks buyers by total spend across the instructor's courses, capped at 10. It includes buyers who never enrolled, flags team buyers with their seat count, and shows unredeemed seats alongside.
+- Overview also shows average revenue per student: students enrolled in the range, each credited with what they paid plus an equal share of the team purchase behind a redeemed seat. Shares for unclaimed seats go to no student.
 
 **Progress and completion**
 
 - Progress is the count of completed lessons over total lessons. Duration weighting is explicitly rejected: lesson duration is nullable and silently defaults to one minute when absent, seeded durations are editorial guesses, and — decisively — a short lesson that dispatches the student to an external exercise represents more work, not less.
 - Two headline completion numbers are shown rather than one: average progress across enrollees, and the count of students who have actually finished. A single figure called "completion rate" would be wrong for whichever definition the reader had in mind, and the finished count alone undercounts because enrolment completion is rarely marked.
+- "Finished" means every lesson completed, or the enrolment marked complete. The app never marks enrolments itself, so the mark alone would report almost nobody.
 - The unused "include quizzes" parameter on the existing progress calculation is deleted along with its call sites, all of which pass false.
 
 **Drop-off**
@@ -128,6 +130,7 @@ Admins get the same page with an added instructor picker, so they can view any i
 - Drop-off is derived from lesson progress records, not video watch events.
 - Each lesson's bar counts students who reached at least that lesson, counting in-progress as reached. This makes the series monotonically descending, so a gap between neighbouring lessons is unambiguously an abandonment point. The alternative — counting only students who completed that exact lesson — produces a zigzag in which a skipped lesson is indistinguishable from a lost student.
 - The denominator is enrolled students. Per-lesson drop deltas are displayed. Lessons are grouped under their module headings with module subtotals.
+- A lesson's drop is the number lost entering it (for the first lesson, those who never started). A module loses those who reached it but not the next module, so stalling on its last lesson counts against it.
 - Within-lesson video drop-off is out of scope for V1; see Out of Scope.
 
 **Time range**
