@@ -25,12 +25,16 @@ Decisions that shape the implementation:
 
 ## Acceptance criteria
 
-- [ ] The Course detail tab shows quiz pass rates for the selected course.
-- [ ] Pass rates count one result per student per quiz, using their best attempt, and the basis is stated in the UI.
-- [ ] A course with no quizzes shows meaningful empty copy rather than an empty or zeroed panel.
-- [ ] The Course detail tab shows a breakdown of revenue by buyer country for the selected course.
-- [ ] The country breakdown makes it visible how much revenue comes from discounted regions.
-- [ ] A course with no sales shows meaningful empty copy.
-- [ ] Both panels respect the selected course, range and, for admins, the selected instructor.
-- [ ] Service tests cover pass-rate calculation where a student has both a failing and a later passing attempt.
-- [ ] Service tests cover country revenue aggregation, including purchases with no recorded country.
+- [x] The Course detail tab shows quiz pass rates for the selected course.
+- [x] Pass rates count one result per student per quiz, using their best attempt, and the basis is stated in the UI.
+- [x] A course with no quizzes shows meaningful empty copy rather than an empty or zeroed panel.
+- [x] The Course detail tab shows a breakdown of revenue by buyer country for the selected course.
+- [x] The country breakdown makes it visible how much revenue comes from discounted regions.
+- [x] A course with no sales shows meaningful empty copy.
+- [x] Both panels respect the selected course, range and, for admins, the selected instructor.
+- [x] Service tests cover pass-rate calculation where a student has both a failing and a later passing attempt.
+- [x] Service tests cover country revenue aggregation, including purchases with no recorded country.
+
+## Comments
+
+- Closed 2026-12-30.

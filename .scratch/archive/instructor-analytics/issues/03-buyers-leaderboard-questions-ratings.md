@@ -28,16 +28,20 @@ Decisions that shape the implementation:
 
 ## Acceptance criteria
 
-- [ ] Overview shows a count of distinct buyers and a count of enrolled students as separate, separately labelled figures.
-- [ ] The two counts differ correctly on seeded data containing team purchases.
-- [ ] A leaderboard lists the top ten buyers by total spend across the instructor's courses.
-- [ ] Team buyers on the leaderboard are flagged and show their seat count.
-- [ ] Unredeemed seat counts are shown for team buyers.
-- [ ] Buyers who purchased but never enrolled still appear on the leaderboard.
-- [ ] A count of unanswered student questions is displayed.
-- [ ] Course ratings are displayed.
-- [ ] All panels respect the selected range and, for admins, the selected instructor.
-- [ ] Each panel shows meaningful empty copy when it has no data.
-- [ ] Service tests cover team-seat attribution, tracing per-student revenue back through redeemed coupons to the originating purchase.
-- [ ] A service test covers buyers and students producing genuinely different counts where team purchases exist.
-- [ ] A service test covers unredeemed seat counting.
+- [x] Overview shows a count of distinct buyers and a count of enrolled students as separate, separately labelled figures.
+- [x] The two counts differ correctly on seeded data containing team purchases.
+- [x] A leaderboard lists the top ten buyers by total spend across the instructor's courses.
+- [x] Team buyers on the leaderboard are flagged and show their seat count.
+- [x] Unredeemed seat counts are shown for team buyers.
+- [x] Buyers who purchased but never enrolled still appear on the leaderboard.
+- [x] A count of unanswered student questions is displayed.
+- [x] Course ratings are displayed.
+- [x] All panels respect the selected range and, for admins, the selected instructor.
+- [x] Each panel shows meaningful empty copy when it has no data.
+- [x] Service tests cover team-seat attribution, tracing per-student revenue back through redeemed coupons to the originating purchase.
+- [x] A service test covers buyers and students producing genuinely different counts where team purchases exist.
+- [x] A service test covers unredeemed seat counting.
+
+## Comments
+
+- Closed 2026-12-30. Two figures are deliberately all time and labelled so: unused team seats, and the total of questions still waiting, which sits beside the in-range count.

@@ -33,19 +33,23 @@ The funnel visual is a first-draft design and is expected to be critiqued once i
 
 ## Acceptance criteria
 
-- [ ] The Course detail tab offers a course selector listing the instructor's courses, and the selection is reflected in the URL.
-- [ ] Average student progress across enrollees is displayed for the selected course.
-- [ ] The number of students who have finished the course is displayed as a separate figure.
-- [ ] Progress is computed by counting lessons, not by weighting lesson duration.
-- [ ] A drop-off funnel shows one bar per lesson, each counting students who reached at least that lesson.
-- [ ] The funnel series descends monotonically.
-- [ ] A student who skipped a lesson but continued past it is still counted as present at that lesson.
-- [ ] Lessons in progress count as reached.
-- [ ] Lesson bars are grouped under module headings with module subtotals.
-- [ ] The drop between each lesson and the next is displayed.
-- [ ] Metrics that cannot be filtered by date are labelled "all time".
-- [ ] Empty copy is shown for a course with no enrolled students.
-- [ ] Service tests assert the funnel is monotonically descending.
-- [ ] A service test asserts a skipped-but-passed lesson does not register as a drop.
-- [ ] Service tests assert the funnel identifies the drop-off cliffs deliberately planted in the seed.
-- [ ] A service test covers progress averaging and the finished count on a fixture where the two figures disagree.
+- [x] The Course detail tab offers a course selector listing the instructor's courses, and the selection is reflected in the URL.
+- [x] Average student progress across enrollees is displayed for the selected course.
+- [x] The number of students who have finished the course is displayed as a separate figure.
+- [x] Progress is computed by counting lessons, not by weighting lesson duration.
+- [x] A drop-off funnel shows one bar per lesson, each counting students who reached at least that lesson.
+- [x] The funnel series descends monotonically.
+- [x] A student who skipped a lesson but continued past it is still counted as present at that lesson.
+- [x] Lessons in progress count as reached.
+- [x] Lesson bars are grouped under module headings with module subtotals.
+- [x] The drop between each lesson and the next is displayed.
+- [x] Metrics that cannot be filtered by date are labelled "all time".
+- [x] Empty copy is shown for a course with no enrolled students.
+- [x] Service tests assert the funnel is monotonically descending.
+- [x] A service test asserts a skipped-but-passed lesson does not register as a drop.
+- [x] Service tests assert the funnel identifies the drop-off cliffs deliberately planted in the seed.
+- [x] A service test covers progress averaging and the finished count on a fixture where the two figures disagree.
+
+## Comments
+
+- Closed 2026-12-30.

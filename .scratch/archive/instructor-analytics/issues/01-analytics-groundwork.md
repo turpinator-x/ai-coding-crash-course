@@ -26,18 +26,22 @@ Two hazards inside the seed file to handle rather than trip over: the completion
 
 ## Acceptance criteria
 
-- [ ] The index migration is generated through the project's migration workflow and applies cleanly.
-- [ ] Indexes exist for purchases by course, lesson progress by user and lesson, and enrolments by course.
-- [ ] Seeding drops, migrates and repopulates without error, and completes in a reasonable time.
-- [ ] Seeded history spans roughly 12 months.
-- [ ] There are three instructors, one of whom owns no courses.
-- [ ] There are four to five courses, including at least one draft and at least one published course with zero sales.
-- [ ] There are roughly 40 students and roughly 60 purchases.
-- [ ] Several purchases are team purchases with seat coupons, in both redeemed and unredeemed states.
-- [ ] Lesson progress contains deliberate drop-off cliffs at specific lessons, and those lessons are recorded in a comment so later tickets can assert against them.
-- [ ] Fact rows exist inside the last 7 days.
-- [ ] Video watch events include the periodic progress heartbeat the real player emits, and no event types the player never produces.
-- [ ] The seed's completion summary reports counts that match what was actually inserted.
-- [ ] Coupon redeemers are selected in a way that does not silently change when students are added.
-- [ ] The unused "include quizzes" parameter is gone from the progress calculation and all its call sites.
-- [ ] The existing test suite passes unchanged.
+- [x] The index migration is generated through the project's migration workflow and applies cleanly.
+- [x] Indexes exist for purchases by course, lesson progress by user and lesson, and enrolments by course.
+- [x] Seeding drops, migrates and repopulates without error, and completes in a reasonable time.
+- [x] Seeded history spans roughly 12 months.
+- [x] There are three instructors, one of whom owns no courses.
+- [x] There are four to five courses, including at least one draft and at least one published course with zero sales.
+- [x] There are roughly 40 students and roughly 60 purchases.
+- [x] Several purchases are team purchases with seat coupons, in both redeemed and unredeemed states.
+- [x] Lesson progress contains deliberate drop-off cliffs at specific lessons, and those lessons are recorded in a comment so later tickets can assert against them.
+- [x] Fact rows exist inside the last 7 days.
+- [x] Video watch events include the periodic progress heartbeat the real player emits, and no event types the player never produces.
+- [x] The seed's completion summary reports counts that match what was actually inserted.
+- [x] Coupon redeemers are selected in a way that does not silently change when students are added.
+- [x] The unused "include quizzes" parameter is gone from the progress calculation and all its call sites.
+- [x] The existing test suite passes unchanged.
+
+## Comments
+
+- Closed 2026-12-30. "Passes unchanged": `progressService.test.ts` was edited only to drop the removed `includeQuizzes` argument and reformat; all 38 of its tests remain.

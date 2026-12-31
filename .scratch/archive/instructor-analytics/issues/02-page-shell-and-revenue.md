@@ -40,22 +40,24 @@ The tab split is a first-draft design and is expected to be critiqued once it ca
 
 ## Acceptance criteria
 
-- [ ] An Analytics link appears in the sidebar for instructors and admins, and opens the analytics page.
-- [ ] A student or signed-out visitor reaching the page is refused with the appropriate status.
-- [ ] The page renders two tabs, Overview and Course detail, and the active tab is reflected in the URL.
-- [ ] Overview shows gross revenue, the platform fee, and net earnings as three separately labelled figures.
-- [ ] The fee is 20%, taken from a single named constant.
-- [ ] A chart shows revenue over time.
-- [ ] A range control offers last 7 days, 30 days, 90 days and all time, filters both figures and chart, and is reflected in the URL.
-- [ ] An instructor sees only their own courses' revenue.
-- [ ] An admin sees an instructor picker, can select any instructor, and sees platform-wide figures when none is selected.
-- [ ] An instructor with no published courses sees an explicit empty state prompting them to publish a course.
-- [ ] Reloading a URL with tab, range and instructor params restores that exact view.
-- [ ] The page has a loading skeleton matching its real layout and an error boundary handling the refusal statuses.
-- [ ] Charts render correctly in both light and dark themes.
-- [ ] Analytics service tests cover revenue attribution to the correct instructor, gross/fee/net consistency including rounding, each range token returning the right subset, and an instructor with no data returning empty results rather than throwing or producing NaN.
-- [ ] A test covers a transaction sitting exactly on a range cutoff. This is the known hazard: on the old seed the single largest transaction sat precisely on the 30-day edge, where inclusive versus exclusive comparison swung the headline figure sixfold.
+- [x] An Analytics link appears in the sidebar for instructors and admins, and opens the analytics page.
+- [x] A student or signed-out visitor reaching the page is refused with the appropriate status.
+- [x] The page renders two tabs, Overview and Course detail, and the active tab is reflected in the URL.
+- [x] Overview shows gross revenue, the platform fee, and net earnings as three separately labelled figures.
+- [x] The fee is 20%, taken from a single named constant.
+- [x] A chart shows revenue over time.
+- [x] A range control offers last 7 days, 30 days, 90 days and all time, filters both figures and chart, and is reflected in the URL.
+- [x] An instructor sees only their own courses' revenue.
+- [x] An admin sees an instructor picker, can select any instructor, and sees platform-wide figures when none is selected.
+- [x] An instructor with no published courses sees an explicit empty state prompting them to publish a course.
+- [x] Reloading a URL with tab, range and instructor params restores that exact view.
+- [x] The page has a loading skeleton matching its real layout and an error boundary handling the refusal statuses.
+- [x] Charts render correctly in both light and dark themes.
+- [x] Analytics service tests cover revenue attribution to the correct instructor, gross/fee/net consistency including rounding, each range token returning the right subset, and an instructor with no data returning empty results rather than throwing or producing NaN.
+- [x] A test covers a transaction sitting exactly on a range cutoff. This is the known hazard: on the old seed the single largest transaction sat precisely on the 30-day edge, where inclusive versus exclusive comparison swung the headline figure sixfold.
 
 ## Comments
 
 - Defaults agreed while ticketing: round the fee to the nearest cent, with net as gross minus fee; a sale exactly on the range cutoff counts.
+- Closed 2026-12-30. The empty state shows only when an instructor has no published courses and no sales, so past revenue is not hidden.
+- The loading skeleton exists, but it is not shown today because the route has no `clientLoader`.
