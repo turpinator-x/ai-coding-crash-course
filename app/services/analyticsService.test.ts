@@ -15,9 +15,14 @@ vi.mock("~/db", () => ({
 
 // Import after mock so the module picks up our test db
 import {
+  getAudienceCounts,
+  getAverageRevenuePerStudent,
   getCourseProgress,
+  getRatings,
   getRevenueOverTime,
   getRevenueSummary,
+  getTopBuyers,
+  getUnansweredQuestionCounts,
   needsFirstCourse,
 } from "./analyticsService";
 
@@ -255,6 +260,487 @@ describe("analyticsService", () => {
     );
   });
 
+  // ─── Fixtures for buyers, students and team seats ───
+
+  function createStudent(name: string) {
+    return testDb
+      .insert(schema.users)
+      .values({
+        name,
+        email: `${name.toLowerCase().replaceAll(" ", ".")}@example.com`,
+        role: schema.UserRole.Student,
+      })
+      .returning()
+      .get();
+  }
+
+  function buy(
+    userId: number,
+    courseId: number,
+    amountPaid: number,
+    createdAt = new Date().toISOString()
+  ) {
+    return testDb
+      .insert(schema.purchases)
+      .values({ userId, courseId, amountPaid, createdAt })
+      .returning()
+      .get();
+  }
+
+  function enroll(
+    userId: number,
+    courseId: number,
+    enrolledAt = new Date().toISOString()
+  ) {
+    testDb
+      .insert(schema.enrollments)
+      .values({ userId, courseId, enrolledAt })
+      .run();
+  }
+
+  /**
+   * One purchase with one coupon per seat. Each seat names the student who
+   * redeemed it, who is enrolled as well, or null while it is unclaimed.
+   */
+  function buyTeam(
+    userId: number,
+    courseId: number,
+    amountPaid: number,
+    seats: (number | null)[],
+    createdAt = new Date().toISOString()
+  ) {
+    const purchase = buy(userId, courseId, amountPaid, createdAt);
+    const team = testDb.insert(schema.teams).values({}).returning().get();
+
+    seats.forEach((redeemedByUserId, seat) => {
+      testDb
+        .insert(schema.coupons)
+        .values({
+          teamId: team.id,
+          courseId,
+          purchaseId: purchase.id,
+          code: `P${purchase.id}-S${seat}`,
+          redeemedByUserId,
+          redeemedAt: redeemedByUserId === null ? null : createdAt,
+        })
+        .run();
+      if (redeemedByUserId !== null) {
+        enroll(redeemedByUserId, courseId, createdAt);
+      }
+    });
+  }
+
+  describe("getAudienceCounts", () => {
+    it("counts a team purchase as one buyer and each redeemed seat as a student", () => {
+      const manager = createStudent("Purchasing Manager");
+      const ana = createStudent("Ana");
+      const ben = createStudent("Ben");
+      buyTeam(manager.id, base.course.id, 40_000, [ana.id, ben.id, null, null]);
+
+      expect(getAudienceCounts(base.instructor.id, "all")).toEqual({
+        buyers: 1,
+        students: 2,
+      });
+    });
+
+    it("counts a person once however many courses they buy or join", () => {
+      const second = createCourse(base.instructor.id, "second");
+      for (const course of [base.course, second]) {
+        buy(base.user.id, course.id, 1_000);
+        enroll(base.user.id, course.id);
+      }
+
+      expect(getAudienceCounts(base.instructor.id, "all")).toEqual({
+        buyers: 1,
+        students: 1,
+      });
+    });
+
+    it("counts only the given instructor's people, or everyone's for null", () => {
+      const other = createInstructor("Other Instructor");
+      const theirs = createCourse(other.id, "theirs");
+      const ana = createStudent("Ana");
+      buy(base.user.id, base.course.id, 1_000);
+      enroll(base.user.id, base.course.id);
+      buy(ana.id, theirs.id, 1_000);
+      enroll(ana.id, theirs.id);
+
+      const one = { buyers: 1, students: 1 };
+      expect(getAudienceCounts(base.instructor.id, "all")).toEqual(one);
+      expect(getAudienceCounts(null, "all")).toEqual({
+        buyers: 2,
+        students: 2,
+      });
+    });
+
+    it("dates buyers by purchase and students by enrolment", () => {
+      setNow("2026-06-30T15:00:00.000Z");
+      const ana = createStudent("Ana");
+      buy(ana.id, base.course.id, 1_000, "2026-06-23T23:59:59.999Z");
+      enroll(ana.id, base.course.id, "2026-06-24T00:00:00.000Z");
+
+      expect(getAudienceCounts(base.instructor.id, "7d")).toEqual({
+        buyers: 0,
+        students: 1,
+      });
+    });
+  });
+
+  describe("getAverageRevenuePerStudent", () => {
+    it("credits a redeemed seat with its share of the team purchase", () => {
+      const manager = createStudent("Purchasing Manager");
+      const ana = createStudent("Ana");
+      const ben = createStudent("Ben");
+      // $100 a seat. The two unclaimed seats belong to no student.
+      buyTeam(manager.id, base.course.id, 40_000, [ana.id, ben.id, null, null]);
+      buy(base.user.id, base.course.id, 7_000);
+      enroll(base.user.id, base.course.id);
+
+      // ($100 + $100 + $70) / 3 students
+      expect(getAverageRevenuePerStudent(base.instructor.id, "all")).toBe(
+        9_000
+      );
+    });
+
+    it("traces each seat to its own purchase when a buyer has several", () => {
+      const manager = createStudent("Purchasing Manager");
+      const ana = createStudent("Ana");
+      const ben = createStudent("Ben");
+      buyTeam(manager.id, base.course.id, 10_000, [ana.id, null]);
+      buyTeam(manager.id, base.course.id, 4_000, [ben.id, null, null, null]);
+
+      // ($50 + $10) / 2 students
+      expect(getAverageRevenuePerStudent(base.instructor.id, "all")).toBe(
+        3_000
+      );
+    });
+
+    it("credits a team buyer who takes a seat with that seat only", () => {
+      const manager = createStudent("Purchasing Manager");
+      buyTeam(manager.id, base.course.id, 40_000, [
+        manager.id,
+        null,
+        null,
+        null,
+      ]);
+
+      expect(getAverageRevenuePerStudent(base.instructor.id, "all")).toBe(
+        10_000
+      );
+    });
+
+    it("averages over students, adding up everything each one paid", () => {
+      const second = createCourse(base.instructor.id, "second");
+      buy(base.user.id, base.course.id, 5_000);
+      buy(base.user.id, second.id, 3_000);
+      enroll(base.user.id, base.course.id);
+      enroll(base.user.id, second.id);
+      enroll(createStudent("Guest").id, base.course.id);
+
+      // $80 from one student and nothing from the other
+      expect(getAverageRevenuePerStudent(base.instructor.id, "all")).toBe(
+        4_000
+      );
+    });
+
+    it("rounds to a whole cent", () => {
+      const manager = createStudent("Purchasing Manager");
+      const ana = createStudent("Ana");
+      buyTeam(manager.id, base.course.id, 10_000, [ana.id, null, null]);
+
+      expect(getAverageRevenuePerStudent(base.instructor.id, "all")).toBe(
+        3_333
+      );
+    });
+
+    it("ranges by enrolment, keeping a payment made just before it", () => {
+      setNow("2026-06-30T15:00:00.000Z");
+      const earlier = createStudent("Earlier");
+      buy(earlier.id, base.course.id, 90_000, "2026-06-01T09:00:00.000Z");
+      enroll(earlier.id, base.course.id, "2026-06-01T09:00:00.000Z");
+      buy(base.user.id, base.course.id, 7_000, "2026-06-23T23:59:59.999Z");
+      enroll(base.user.id, base.course.id, "2026-06-24T00:00:00.000Z");
+
+      expect(getAverageRevenuePerStudent(base.instructor.id, "7d")).toBe(7_000);
+    });
+
+    it("covers only the given instructor's courses, or all for null", () => {
+      const other = createInstructor("Other Instructor");
+      const theirs = createCourse(other.id, "theirs");
+      buy(base.user.id, base.course.id, 5_000);
+      enroll(base.user.id, base.course.id);
+      buy(base.user.id, theirs.id, 2_000);
+      enroll(base.user.id, theirs.id);
+
+      expect(getAverageRevenuePerStudent(other.id, "all")).toBe(2_000);
+      expect(getAverageRevenuePerStudent(null, "all")).toBe(7_000);
+    });
+
+    it("is null, not zero, when nobody enrolled", () => {
+      expect(getAverageRevenuePerStudent(base.instructor.id, "all")).toBeNull();
+    });
+  });
+
+  describe("getTopBuyers", () => {
+    it("ranks buyers by total spend across the instructor's courses", () => {
+      const second = createCourse(base.instructor.id, "second");
+      const ana = createStudent("Ana");
+      buy(ana.id, base.course.id, 6_000);
+      buy(base.user.id, base.course.id, 4_000);
+      buy(base.user.id, second.id, 5_000);
+
+      const buyers = getTopBuyers(base.instructor.id, "all");
+
+      expect(buyers.map(({ name, spent }) => ({ name, spent }))).toEqual([
+        { name: base.user.name, spent: 9_000 },
+        { name: "Ana", spent: 6_000 },
+      ]);
+    });
+
+    it("adds up a team buyer's seats and the unredeemed ones without inflating their spend", () => {
+      const manager = createStudent("Purchasing Manager");
+      const ana = createStudent("Ana");
+      const ben = createStudent("Ben");
+      buyTeam(manager.id, base.course.id, 25_000, [
+        ana.id,
+        ben.id,
+        null,
+        null,
+        null,
+      ]);
+      buyTeam(manager.id, base.course.id, 8_000, [null, null]);
+      buy(manager.id, base.course.id, 1_000);
+
+      // The manager never enrolled, and is still the one buyer listed.
+      expect(getTopBuyers(base.instructor.id, "all")).toEqual([
+        {
+          userId: manager.id,
+          name: "Purchasing Manager",
+          avatarUrl: null,
+          spent: 34_000,
+          seats: 7,
+          unredeemedSeats: 5,
+        },
+      ]);
+    });
+
+    it("gives no seats to someone who only bought for themselves", () => {
+      buy(base.user.id, base.course.id, 1_000);
+
+      expect(getTopBuyers(base.instructor.id, "all")[0]).toMatchObject({
+        seats: 0,
+        unredeemedSeats: 0,
+      });
+    });
+
+    it("has no unredeemed seats once every seat is claimed", () => {
+      const manager = createStudent("Purchasing Manager");
+      buyTeam(manager.id, base.course.id, 5_000, [base.user.id]);
+
+      expect(getTopBuyers(base.instructor.id, "all")[0]).toMatchObject({
+        seats: 1,
+        unredeemedSeats: 0,
+      });
+    });
+
+    it("stops at the ten biggest", () => {
+      for (let i = 1; i <= 11; i++) {
+        buy(createStudent(`Buyer ${i}`).id, base.course.id, i * 100);
+      }
+
+      const spends = getTopBuyers(base.instructor.id, "all").map(
+        (buyer) => buyer.spent
+      );
+
+      expect(spends).toEqual([
+        1_100, 1_000, 900, 800, 700, 600, 500, 400, 300, 200,
+      ]);
+    });
+
+    it("counts only sales and seats bought inside the range", () => {
+      setNow("2026-06-30T15:00:00.000Z");
+      const manager = createStudent("Purchasing Manager");
+      const courseId = base.course.id;
+      buyTeam(
+        manager.id,
+        courseId,
+        9_000,
+        [null, null],
+        "2026-06-23T23:59:59.999Z"
+      );
+      buyTeam(manager.id, courseId, 4_000, [null], "2026-06-24T00:00:00.000Z");
+
+      expect(getTopBuyers(base.instructor.id, "7d")).toMatchObject([
+        { spent: 4_000, seats: 1, unredeemedSeats: 1 },
+      ]);
+    });
+
+    it("counts only spend with the given instructor, or all of it for null", () => {
+      const other = createInstructor("Other Instructor");
+      buy(base.user.id, base.course.id, 1_000);
+      buy(base.user.id, createCourse(other.id, "theirs").id, 500);
+
+      expect(getTopBuyers(other.id, "all")).toMatchObject([{ spent: 500 }]);
+      expect(getTopBuyers(null, "all")).toMatchObject([{ spent: 1_500 }]);
+    });
+
+    it("is empty when nothing has sold", () => {
+      expect(getTopBuyers(base.instructor.id, "all")).toEqual([]);
+    });
+  });
+
+  describe("getUnansweredQuestionCounts", () => {
+    function ask(courseId: number, createdAt: string) {
+      const module = testDb
+        .insert(schema.modules)
+        .values({ courseId, title: "Module", position: 1 })
+        .returning()
+        .get();
+      const lesson = testDb
+        .insert(schema.lessons)
+        .values({ moduleId: module.id, title: "Lesson", position: 1 })
+        .returning()
+        .get();
+      return testDb
+        .insert(schema.comments)
+        .values({
+          lessonId: lesson.id,
+          userId: base.user.id,
+          body: "Why?",
+          createdAt,
+        })
+        .returning()
+        .get();
+    }
+
+    it("counts questions asked in the range beside all that are still waiting", () => {
+      setNow("2026-06-30T15:00:00.000Z");
+      ask(base.course.id, "2025-01-10T09:00:00.000Z");
+      ask(base.course.id, "2026-06-23T23:59:59.999Z");
+      ask(base.course.id, "2026-06-24T00:00:00.000Z");
+
+      expect(getUnansweredQuestionCounts(base.instructor.id, "7d")).toEqual({
+        inRange: 1,
+        allTime: 3,
+      });
+      expect(getUnansweredQuestionCounts(base.instructor.id, "all")).toEqual({
+        inRange: 3,
+        allTime: 3,
+      });
+    });
+
+    it("drops a question once the instructor replies", () => {
+      const question = ask(base.course.id, "2026-06-24T00:00:00.000Z");
+      testDb
+        .insert(schema.comments)
+        .values({
+          lessonId: question.lessonId,
+          userId: base.instructor.id,
+          parentId: question.id,
+          body: "Because.",
+        })
+        .run();
+
+      expect(getUnansweredQuestionCounts(base.instructor.id, "all")).toEqual({
+        inRange: 0,
+        allTime: 0,
+      });
+    });
+
+    it("counts only the given instructor's courses, or all for null", () => {
+      const other = createInstructor("Other Instructor");
+      ask(base.course.id, "2026-06-24T00:00:00.000Z");
+      ask(createCourse(other.id, "theirs").id, "2026-06-24T00:00:00.000Z");
+
+      const waiting = (instructorId: number | null) =>
+        getUnansweredQuestionCounts(instructorId, "all").allTime;
+
+      expect(waiting(other.id)).toBe(1);
+      expect(waiting(null)).toBe(2);
+    });
+  });
+
+  describe("getRatings", () => {
+    function rate(
+      userId: number,
+      courseId: number,
+      rating: number,
+      updatedAt = new Date().toISOString(),
+      createdAt = updatedAt
+    ) {
+      testDb
+        .insert(schema.courseRatings)
+        .values({ userId, courseId, rating, createdAt, updatedAt })
+        .run();
+    }
+
+    it("averages every rating overall, and each course on its own", () => {
+      const second = createCourse(base.instructor.id, "second");
+      createCourse(base.instructor.id, "unrated");
+      const ana = createStudent("Ana");
+      const ben = createStudent("Ben");
+      for (const { id } of [base.user, ana, ben]) rate(id, base.course.id, 5);
+      rate(ana.id, second.id, 2);
+
+      // (5 + 5 + 5 + 2) / 4 = 4.25. Averaging the two courses would give 3.5.
+      expect(getRatings(base.instructor.id, "all")).toEqual({
+        average: 4.3,
+        count: 4,
+        courses: [
+          {
+            courseId: base.course.id,
+            title: base.course.title,
+            average: 5,
+            count: 3,
+          },
+          { courseId: second.id, title: "second", average: 2, count: 1 },
+        ],
+      });
+    });
+
+    it("dates a rating by when it was last changed", () => {
+      setNow("2026-06-30T15:00:00.000Z");
+      const ana = createStudent("Ana");
+      const ben = createStudent("Ben");
+      const lastYear = "2025-06-01T09:00:00.000Z";
+      rate(ana.id, base.course.id, 5, "2026-06-23T23:59:59.999Z");
+      rate(ben.id, base.course.id, 4, "2026-06-24T00:00:00.000Z");
+      rate(
+        base.user.id,
+        base.course.id,
+        1,
+        "2026-06-25T09:00:00.000Z",
+        lastYear
+      );
+
+      // Ben's 4 and the base student's changed rating of 1.
+      expect(getRatings(base.instructor.id, "7d")).toMatchObject({
+        average: 2.5,
+        count: 2,
+      });
+    });
+
+    it("covers only the given instructor's courses, or all for null", () => {
+      const other = createInstructor("Other Instructor");
+      rate(base.user.id, base.course.id, 5);
+      rate(base.user.id, createCourse(other.id, "theirs").id, 1);
+
+      expect(getRatings(other.id, "all")).toMatchObject({
+        average: 1,
+        count: 1,
+      });
+      expect(getRatings(null, "all")).toMatchObject({ average: 3, count: 2 });
+    });
+
+    it("has no average when there are no ratings", () => {
+      expect(getRatings(base.instructor.id, "all")).toEqual({
+        average: null,
+        count: 0,
+        courses: [],
+      });
+    });
+  });
+
   describe("needsFirstCourse", () => {
     it("is true for an instructor with no courses", () => {
       expect(needsFirstCourse(createInstructor("New Instructor").id)).toBe(
@@ -318,15 +804,7 @@ describe("analyticsService", () => {
 
     function enrollStudent(courseId: number, completedAt?: string) {
       studentCount += 1;
-      const student = testDb
-        .insert(schema.users)
-        .values({
-          name: `Student ${studentCount}`,
-          email: `student.${studentCount}@example.com`,
-          role: schema.UserRole.Student,
-        })
-        .returning()
-        .get();
+      const student = createStudent(`Student ${studentCount}`);
       testDb
         .insert(schema.enrollments)
         .values({ userId: student.id, courseId, completedAt })

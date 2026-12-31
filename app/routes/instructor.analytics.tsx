@@ -32,9 +32,14 @@ import {
 } from "~/lib/analytics";
 import { cn } from "~/lib/utils";
 import {
+  getAudienceCounts,
+  getAverageRevenuePerStudent,
   getCourseProgress,
+  getRatings,
   getRevenueOverTime,
   getRevenueSummary,
+  getTopBuyers,
+  getUnansweredQuestionCounts,
   needsFirstCourse,
 } from "~/services/analyticsService";
 import {
@@ -60,6 +65,11 @@ function loadOverview(
   return {
     revenue: getRevenueSummary(instructorId, range),
     revenueOverTime: getRevenueOverTime(instructorId, range),
+    audience: getAudienceCounts(instructorId, range),
+    averageRevenuePerStudent: getAverageRevenuePerStudent(instructorId, range),
+    topBuyers: getTopBuyers(instructorId, range),
+    questions: getUnansweredQuestionCounts(instructorId, range),
+    ratings: getRatings(instructorId, range),
   };
 }
 
