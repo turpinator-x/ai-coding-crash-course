@@ -12,7 +12,11 @@ import {
   type AnalyticsRange,
 } from "~/lib/analytics";
 import {
+  getAudience,
+  getCourseRatings,
   getRevenueOverview,
+  getTopBuyers,
+  getUnansweredQuestionCount,
   hasPublishedCourses,
 } from "~/services/analyticsService";
 import { getUsersByRole } from "~/services/userService";
@@ -37,6 +41,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
+import { StarRating } from "~/components/star-rating";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { AlertTriangle, BookOpen } from "lucide-react";
@@ -78,14 +83,23 @@ export async function loader({ request }: Route.LoaderArgs) {
     ? (instructors.find((i) => String(i.id) === requested)?.id ?? null)
     : userId;
 
-  const revenue = hasPublishedCourses(instructorId)
-    ? getRevenueOverview(instructorId, range)
+  const overview = hasPublishedCourses(instructorId)
+    ? {
+        revenue: getRevenueOverview(instructorId, range),
+        audience: getAudience(instructorId, range),
+        topBuyers: getTopBuyers(instructorId, range),
+        unansweredQuestions: getUnansweredQuestionCount(instructorId, range),
+        ratings: getCourseRatings(instructorId, range),
+      }
     : null;
 
-  return { tab, range, isAdmin, instructors, instructorId, revenue };
+  return { tab, range, isAdmin, instructors, instructorId, overview };
 }
 
 type Revenue = ReturnType<typeof getRevenueOverview>;
+type Audience = ReturnType<typeof getAudience>;
+type TopBuyers = ReturnType<typeof getTopBuyers>;
+type CourseRatings = ReturnType<typeof getCourseRatings>;
 
 /** "2026-06-15" → "Jun 15", "2026-06" → "Jun 2026". */
 function formatPeriod(date: string) {
@@ -100,22 +114,20 @@ const chartConfig = {
   gross: { label: "Gross revenue", color: "var(--chart-1)" },
 } satisfies ChartConfig;
 
-function RevenueFigure({
+function Figure({
   label,
-  cents,
+  value,
   hint,
 }: {
   label: string;
-  cents: number;
+  value: string | number;
   hint: string;
 }) {
   return (
     <Card>
       <CardHeader>
         <CardDescription>{label}</CardDescription>
-        <CardTitle className="text-3xl tabular-nums">
-          {formatMoney(cents)}
-        </CardTitle>
+        <CardTitle className="text-3xl tabular-nums">{value}</CardTitle>
         <p className="text-xs text-muted-foreground">{hint}</p>
       </CardHeader>
     </Card>
@@ -126,19 +138,19 @@ function RevenuePanel({ revenue }: { revenue: Revenue }) {
   return (
     <div className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-3">
-        <RevenueFigure
+        <Figure
           label="Gross revenue"
-          cents={revenue.gross}
+          value={formatMoney(revenue.gross)}
           hint="Total paid by buyers"
         />
-        <RevenueFigure
+        <Figure
           label={`Platform fee (${PLATFORM_FEE_RATE * 100}%)`}
-          cents={revenue.fee}
+          value={formatMoney(revenue.fee)}
           hint="The platform's cut of gross"
         />
-        <RevenueFigure
+        <Figure
           label="Net earnings"
-          cents={revenue.net}
+          value={formatMoney(revenue.net)}
           hint="Gross minus the platform fee"
         />
       </div>
@@ -190,10 +202,171 @@ function RevenuePanel({ revenue }: { revenue: Revenue }) {
   );
 }
 
+function AudiencePanel({ audience }: { audience: Audience }) {
+  const { buyers, students, unredeemedSeats, revenuePerStudent } = audience;
+
+  return (
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <Figure
+        label="Buyers"
+        value={buyers}
+        hint={
+          buyers === 0
+            ? "No purchases in this period yet"
+            : "People who have paid for a course or seats"
+        }
+      />
+      <Figure
+        label="Enrolled students"
+        value={students}
+        hint={
+          students === 0
+            ? "No enrolments in this period yet"
+            : "People enrolled, including on team seats"
+        }
+      />
+      <Figure
+        label="Revenue per student"
+        value={
+          revenuePerStudent === null ? "—" : formatMoney(revenuePerStudent)
+        }
+        hint={
+          revenuePerStudent === null
+            ? "Needs at least one enrolment"
+            : "Average paid for each, counting team seats"
+        }
+      />
+      <Figure
+        label="Unredeemed seats"
+        value={unredeemedSeats}
+        hint={
+          unredeemedSeats === 0
+            ? "No team seats waiting to be claimed"
+            : "Team seats bought but never claimed"
+        }
+      />
+    </div>
+  );
+}
+
+function TopBuyersPanel({ buyers }: { buyers: TopBuyers }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Top buyers</CardTitle>
+        <CardDescription>Up to ten, by total spend</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {buyers.length === 0 ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">
+            No buyers in this period yet.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b text-left text-muted-foreground">
+                  <th className="py-2 pr-4 font-medium">Buyer</th>
+                  <th className="py-2 pr-4 font-medium">Seats</th>
+                  <th className="py-2 text-right font-medium">Total spend</th>
+                </tr>
+              </thead>
+              <tbody>
+                {buyers.map((buyer) => (
+                  <tr key={buyer.userId} className="border-b last:border-0">
+                    <td className="py-2 pr-4">
+                      <p className="font-medium">{buyer.name}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {buyer.email}
+                      </p>
+                    </td>
+                    <td className="py-2 pr-4">
+                      {buyer.seats === 0 ? (
+                        <span className="text-muted-foreground">
+                          Individual
+                        </span>
+                      ) : (
+                        <>
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium">
+                            Team
+                          </span>{" "}
+                          {buyer.seats} bought, {buyer.unredeemedSeats} unused
+                        </>
+                      )}
+                    </td>
+                    <td className="py-2 text-right tabular-nums">
+                      {formatMoney(buyer.spend)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function QuestionsPanel({ count }: { count: number }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Unanswered questions</CardTitle>
+        <CardDescription>Asked in this period</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {count === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No questions from this period are waiting on an answer.
+          </p>
+        ) : (
+          <>
+            <p className="mb-4 text-3xl font-semibold tabular-nums">{count}</p>
+            <Button asChild variant="outline" size="sm">
+              <Link to="/instructor/questions">Open the question queue</Link>
+            </Button>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function RatingsPanel({ ratings }: { ratings: CourseRatings }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Course ratings</CardTitle>
+        <CardDescription>Ratings given in this period</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {ratings.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No ratings in this period yet.
+          </p>
+        ) : (
+          <ul className="space-y-3">
+            {ratings.map((rating) => (
+              <li
+                key={rating.courseId}
+                className="flex flex-wrap items-center justify-between gap-2 text-sm"
+              >
+                <span className="font-medium">{rating.title}</span>
+                <StarRating average={rating.average} count={rating.count} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function InstructorAnalytics({
   loaderData,
 }: Route.ComponentProps) {
-  const { tab, range, isAdmin, instructors, instructorId, revenue } =
+  const { tab, range, isAdmin, instructors, instructorId, overview } =
     loaderData;
   const [, setSearchParams] = useSearchParams();
 
@@ -237,7 +410,7 @@ export default function InstructorAnalytics({
         )}
       </div>
 
-      {revenue === null ? (
+      {overview === null ? (
         <Card>
           <CardContent className="py-12 text-center">
             <BookOpen className="mx-auto mb-4 size-12 text-muted-foreground" />
@@ -278,8 +451,14 @@ export default function InstructorAnalytics({
             </div>
           </div>
 
-          <TabsContent value="overview">
-            <RevenuePanel revenue={revenue} />
+          <TabsContent value="overview" className="space-y-4">
+            <RevenuePanel revenue={overview.revenue} />
+            <AudiencePanel audience={overview.audience} />
+            <TopBuyersPanel buyers={overview.topBuyers} />
+            <div className="grid gap-4 md:grid-cols-2">
+              <QuestionsPanel count={overview.unansweredQuestions} />
+              <RatingsPanel ratings={overview.ratings} />
+            </div>
           </TabsContent>
           <TabsContent value="course">
             <Card>
@@ -308,7 +487,18 @@ export function HydrateFallback() {
         <Skeleton className="h-32 w-full" />
         <Skeleton className="h-32 w-full" />
       </div>
-      <Skeleton className="h-96 w-full" />
+      <Skeleton className="mb-4 h-96 w-full" />
+      <div className="mb-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Skeleton className="h-32 w-full" />
+        <Skeleton className="h-32 w-full" />
+        <Skeleton className="h-32 w-full" />
+        <Skeleton className="h-32 w-full" />
+      </div>
+      <Skeleton className="mb-4 h-80 w-full" />
+      <div className="grid gap-4 md:grid-cols-2">
+        <Skeleton className="h-40 w-full" />
+        <Skeleton className="h-40 w-full" />
+      </div>
     </div>
   );
 }

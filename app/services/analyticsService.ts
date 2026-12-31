@@ -1,6 +1,26 @@
-import { and, eq, gte, sql, sum } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  countDistinct,
+  desc,
+  eq,
+  gte,
+  isNull,
+  sql,
+  sum,
+} from "drizzle-orm";
 import { db } from "~/db";
-import { courses, purchases, CourseStatus } from "~/db/schema";
+import {
+  coupons,
+  courses,
+  enrollments,
+  purchases,
+  users,
+  CourseStatus,
+} from "~/db/schema";
+import { getUnansweredQuestions } from "~/services/commentService";
+import { getCourseRatingSummaries } from "~/services/courseRatingService";
 import { PLATFORM_FEE_RATE, type AnalyticsRange } from "~/lib/analytics";
 
 // ─── Analytics Service ───
@@ -11,6 +31,7 @@ import { PLATFORM_FEE_RATE, type AnalyticsRange } from "~/lib/analytics";
 // Uses positional parameters (project convention).
 
 const DAY_MS = 86_400_000;
+const TOP_BUYER_LIMIT = 10;
 
 const RANGE_DAYS = { "7d": 7, "30d": 30, "90d": 90, all: null } as const;
 
@@ -26,6 +47,29 @@ function ownedBy(instructorId: number | null) {
   return instructorId === null
     ? undefined
     : eq(courses.instructorId, instructorId);
+}
+
+function purchasedWithin(cutoff: string | null) {
+  return cutoff === null ? undefined : gte(purchases.createdAt, cutoff);
+}
+
+function enrolledWithin(cutoff: string | null) {
+  return cutoff === null ? undefined : gte(enrollments.enrolledAt, cutoff);
+}
+
+/** Seats minted by each team purchase. Individual purchases have no row. */
+function seatsByPurchase() {
+  return db
+    .select({
+      purchaseId: coupons.purchaseId,
+      seats: count().as("seats"),
+      unredeemed: sql<number>`sum(${coupons.redeemedByUserId} is null)`.as(
+        "unredeemed"
+      ),
+    })
+    .from(coupons)
+    .groupBy(coupons.purchaseId)
+    .as("seats_by_purchase");
 }
 
 /** UTC days (YYYY-MM-DD) or months (YYYY-MM) from start to now, inclusive. */
@@ -62,12 +106,7 @@ export function getRevenueOverview(
     })
     .from(purchases)
     .innerJoin(courses, eq(purchases.courseId, courses.id))
-    .where(
-      and(
-        ownedBy(instructorId),
-        cutoff === null ? undefined : gte(purchases.createdAt, cutoff)
-      )
-    )
+    .where(and(ownedBy(instructorId), purchasedWithin(cutoff)))
     .groupBy(period)
     .orderBy(period)
     .all();
@@ -84,6 +123,177 @@ export function getRevenueOverview(
   const gross = rows.reduce((total, row) => total + row.gross, 0);
   const fee = Math.round(gross * PLATFORM_FEE_RATE);
   return { gross, fee, net: gross - fee, series };
+}
+
+/**
+ * Cents attributable to each student enrolled inside the range: what they paid
+ * for themselves, plus an equal share of the team purchase behind any seat they
+ * redeemed. The purchase may predate the range. Shares are not rounded.
+ */
+export function getStudentRevenue(
+  instructorId: number | null,
+  range: AnalyticsRange
+) {
+  const enrolled = and(
+    ownedBy(instructorId),
+    enrolledWithin(rangeCutoff(range))
+  );
+  const seats = seatsByPurchase();
+
+  const own = db
+    .select({
+      userId: enrollments.userId,
+      // A team purchase pays for seats, not for the buyer as a student.
+      revenue: sql<number>`total(case when ${seats.seats} is null then ${purchases.amountPaid} end)`,
+    })
+    .from(enrollments)
+    .innerJoin(courses, eq(enrollments.courseId, courses.id))
+    .leftJoin(
+      purchases,
+      and(
+        eq(purchases.userId, enrollments.userId),
+        eq(purchases.courseId, enrollments.courseId)
+      )
+    )
+    .leftJoin(seats, eq(seats.purchaseId, purchases.id))
+    .where(enrolled)
+    .groupBy(enrollments.userId)
+    .all();
+
+  const redeemed = db
+    .select({
+      userId: enrollments.userId,
+      revenue: sql<number>`total(1.0 * ${purchases.amountPaid} / ${seats.seats})`,
+    })
+    .from(enrollments)
+    .innerJoin(courses, eq(enrollments.courseId, courses.id))
+    .innerJoin(
+      coupons,
+      and(
+        eq(coupons.redeemedByUserId, enrollments.userId),
+        eq(coupons.courseId, enrollments.courseId)
+      )
+    )
+    .innerJoin(purchases, eq(coupons.purchaseId, purchases.id))
+    .innerJoin(seats, eq(seats.purchaseId, purchases.id))
+    .where(enrolled)
+    .groupBy(enrollments.userId)
+    .all();
+
+  const revenue = new Map(own.map((row) => [row.userId, row.revenue]));
+  for (const row of redeemed) {
+    revenue.set(row.userId, (revenue.get(row.userId) ?? 0) + row.revenue);
+  }
+  return revenue;
+}
+
+/**
+ * Buyers (people with a purchase) and students (people enrolled) are different
+ * sets: a team buyer need not enrol, and a seat redeemer never buys. Unredeemed
+ * seats are those never claimed, from purchases inside the range.
+ */
+export function getAudience(
+  instructorId: number | null,
+  range: AnalyticsRange
+) {
+  const cutoff = rangeCutoff(range);
+  const inPurchases = and(ownedBy(instructorId), purchasedWithin(cutoff));
+
+  const { buyers } = db
+    .select({ buyers: countDistinct(purchases.userId) })
+    .from(purchases)
+    .innerJoin(courses, eq(purchases.courseId, courses.id))
+    .where(inPurchases)
+    .get()!;
+
+  const { students } = db
+    .select({ students: countDistinct(enrollments.userId) })
+    .from(enrollments)
+    .innerJoin(courses, eq(enrollments.courseId, courses.id))
+    .where(and(ownedBy(instructorId), enrolledWithin(cutoff)))
+    .get()!;
+
+  const { unredeemedSeats } = db
+    .select({ unredeemedSeats: count() })
+    .from(coupons)
+    .innerJoin(purchases, eq(coupons.purchaseId, purchases.id))
+    .innerJoin(courses, eq(purchases.courseId, courses.id))
+    .where(and(inPurchases, isNull(coupons.redeemedByUserId)))
+    .get()!;
+
+  const attributed = [...getStudentRevenue(instructorId, range).values()];
+  const revenuePerStudent = attributed.length
+    ? Math.round(
+        attributed.reduce((total, cents) => total + cents, 0) /
+          attributed.length
+      )
+    : null;
+
+  return { buyers, students, unredeemedSeats, revenuePerStudent };
+}
+
+/**
+ * The biggest buyers by total spend inside the range, whether or not they ever
+ * enrolled. A buyer with any seats is a team buyer.
+ */
+export function getTopBuyers(
+  instructorId: number | null,
+  range: AnalyticsRange
+) {
+  const seats = seatsByPurchase();
+  const spend = sum(purchases.amountPaid).mapWith(Number);
+
+  return db
+    .select({
+      userId: users.id,
+      name: users.name,
+      email: users.email,
+      spend,
+      seats: sql<number>`coalesce(sum(${seats.seats}), 0)`,
+      unredeemedSeats: sql<number>`coalesce(sum(${seats.unredeemed}), 0)`,
+    })
+    .from(purchases)
+    .innerJoin(courses, eq(purchases.courseId, courses.id))
+    .innerJoin(users, eq(purchases.userId, users.id))
+    .leftJoin(seats, eq(seats.purchaseId, purchases.id))
+    .where(and(ownedBy(instructorId), purchasedWithin(rangeCutoff(range))))
+    .groupBy(users.id)
+    .orderBy(desc(spend), asc(users.id))
+    .limit(TOP_BUYER_LIMIT)
+    .all();
+}
+
+/** Questions asked inside the range that still have no staff reply. */
+export function getUnansweredQuestionCount(
+  instructorId: number | null,
+  range: AnalyticsRange
+) {
+  const cutoff = rangeCutoff(range);
+  return getUnansweredQuestions(instructorId).filter(
+    (question) => cutoff === null || question.createdAt >= cutoff
+  ).length;
+}
+
+/** Courses rated inside the range, by title. Unrated courses are left out. */
+export function getCourseRatings(
+  instructorId: number | null,
+  range: AnalyticsRange
+) {
+  const owned = db
+    .select({ id: courses.id, title: courses.title })
+    .from(courses)
+    .where(ownedBy(instructorId))
+    .orderBy(asc(courses.title))
+    .all();
+  const summaries = getCourseRatingSummaries(
+    owned.map((course) => course.id),
+    rangeCutoff(range)
+  );
+
+  return owned.flatMap(({ id, title }) => {
+    const { average, count } = summaries.get(id)!;
+    return average === null ? [] : [{ courseId: id, title, average, count }];
+  });
 }
 
 export function hasPublishedCourses(instructorId: number | null) {
