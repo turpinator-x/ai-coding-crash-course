@@ -20,12 +20,15 @@ import {
   lessons,
   modules,
   purchases,
+  quizAttempts,
+  quizzes,
   users,
   CourseStatus,
   LessonProgressStatus,
 } from "~/db/schema";
 import { getUnansweredQuestions } from "~/services/commentService";
 import { getCourseRatingSummaries } from "~/services/courseRatingService";
+import { getDiscountForCountry } from "~/lib/ppp";
 import { PLATFORM_FEE_RATE, type AnalyticsRange } from "~/lib/analytics";
 
 // ─── Analytics Service ───
@@ -327,6 +330,22 @@ export function listCourses(instructorId: number | null) {
     .all();
 }
 
+/** The course, if it is one the instructor may see. */
+function findCourse(instructorId: number | null, courseId: number) {
+  return db
+    .select({ id: courses.id, pppEnabled: courses.pppEnabled })
+    .from(courses)
+    .where(and(eq(courses.id, courseId), ownedBy(instructorId)))
+    .get();
+}
+
+function enrolledIn(courseId: number) {
+  return db
+    .select({ userId: enrollments.userId })
+    .from(enrollments)
+    .where(eq(enrollments.courseId, courseId));
+}
+
 /** The course's lessons in teaching order, numbered from 1. */
 function orderedLessons(courseId: number) {
   return db
@@ -359,12 +378,7 @@ export function getCourseProgress(
   instructorId: number | null,
   courseId: number
 ) {
-  const course = db
-    .select({ id: courses.id })
-    .from(courses)
-    .where(and(eq(courses.id, courseId), ownedBy(instructorId)))
-    .get();
-  if (!course) return null;
+  if (!findCourse(instructorId, courseId)) return null;
 
   const ordered = orderedLessons(courseId);
   const outline = db.select().from(ordered).orderBy(asc(ordered.ordinal)).all();
@@ -392,13 +406,7 @@ export function getCourseProgress(
           LessonProgressStatus.InProgress,
           LessonProgressStatus.Completed,
         ]),
-        inArray(
-          lessonProgress.userId,
-          db
-            .select({ userId: enrollments.userId })
-            .from(enrollments)
-            .where(eq(enrollments.courseId, courseId))
-        )
+        inArray(lessonProgress.userId, enrolledIn(courseId))
       )
     )
     .groupBy(lessonProgress.userId)
@@ -470,4 +478,103 @@ export function getCourseProgress(
   });
 
   return { students, averageProgress, finished, modules: courseModules };
+}
+
+/**
+ * Each quiz in the course with how many enrolled students attempted it inside
+ * the range and how many of them passed, judged on their best attempt. Quizzes
+ * come in teaching order. Null if the course is not the instructor's.
+ */
+export function getQuizPassRates(
+  instructorId: number | null,
+  courseId: number,
+  range: AnalyticsRange
+) {
+  if (!findCourse(instructorId, courseId)) return null;
+  const cutoff = rangeCutoff(range);
+
+  // SQLite takes the bare `passed` from the row that holds max(score).
+  const best = db
+    .select({
+      quizId: quizAttempts.quizId,
+      score: sql<number>`max(${quizAttempts.score})`.as("best_score"),
+      passed: sql<number>`${quizAttempts.passed}`.as("best_passed"),
+    })
+    .from(quizAttempts)
+    .where(
+      and(
+        inArray(quizAttempts.userId, enrolledIn(courseId)),
+        cutoff === null ? undefined : gte(quizAttempts.attemptedAt, cutoff)
+      )
+    )
+    .groupBy(quizAttempts.quizId, quizAttempts.userId)
+    .as("best_attempts");
+
+  return db
+    .select({
+      quizId: quizzes.id,
+      title: quizzes.title,
+      lessonTitle: lessons.title,
+      attempted: count(best.quizId),
+      passed: sql<number>`total(${best.passed})`,
+    })
+    .from(quizzes)
+    .innerJoin(lessons, eq(quizzes.lessonId, lessons.id))
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .leftJoin(best, eq(best.quizId, quizzes.id))
+    .where(eq(modules.courseId, courseId))
+    .groupBy(quizzes.id)
+    .orderBy(
+      asc(modules.position),
+      asc(modules.id),
+      asc(lessons.position),
+      asc(lessons.id),
+      asc(quizzes.id)
+    )
+    .all()
+    .map((quiz) => ({
+      ...quiz,
+      passRate: quiz.attempted
+        ? Math.round((quiz.passed * 100) / quiz.attempted)
+        : null,
+    }));
+}
+
+/**
+ * One course's revenue by buyer country, biggest first. A country is
+ * "discounted" if it sits in a PPP tier today; what a past buyer was actually
+ * given off is not recorded. Null if the course is not the instructor's.
+ */
+export function getCountryRevenue(
+  instructorId: number | null,
+  courseId: number,
+  range: AnalyticsRange
+) {
+  const course = findCourse(instructorId, courseId);
+  if (!course) return null;
+  const revenue = sum(purchases.amountPaid).mapWith(Number);
+
+  const countries = db
+    .select({ country: purchases.country, revenue, sales: count() })
+    .from(purchases)
+    .where(
+      and(eq(purchases.courseId, courseId), purchasedWithin(rangeCutoff(range)))
+    )
+    .groupBy(purchases.country)
+    .orderBy(desc(revenue), asc(purchases.country))
+    .all()
+    .map((row) => ({
+      ...row,
+      discounted: getDiscountForCountry(row.country) > 0,
+    }));
+
+  const totalOf = (rows: typeof countries) =>
+    rows.reduce((total, row) => total + row.revenue, 0);
+
+  return {
+    pppEnabled: course.pppEnabled,
+    total: totalOf(countries),
+    discounted: totalOf(countries.filter((row) => row.discounted)),
+    countries,
+  };
 }

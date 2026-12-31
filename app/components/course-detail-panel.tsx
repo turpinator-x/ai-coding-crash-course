@@ -1,5 +1,7 @@
 import type {
+  getCountryRevenue,
   getCourseProgress,
+  getQuizPassRates,
   listCourses,
 } from "~/services/analyticsService";
 import {
@@ -16,12 +18,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
+import { formatMoney } from "~/lib/analytics";
+import { COUNTRIES } from "~/lib/ppp";
 import { Figure } from "~/components/figure";
 
 // ─── Course Detail ───
-// One course's completion figures and lesson drop-off funnel. Plain HTML bars:
-// a funnel is a long list of labelled rows. The arithmetic lives in
-// analyticsService; only bar widths are worked out here.
+// One course's completion figures, lesson drop-off funnel, quiz pass rates and
+// revenue by country. Plain HTML bars: a funnel is a long list of labelled
+// rows. The arithmetic lives in analyticsService; only bar widths are worked
+// out here.
 
 type Courses = ReturnType<typeof listCourses>;
 type CourseProgress = NonNullable<ReturnType<typeof getCourseProgress>>;
@@ -97,15 +102,144 @@ function DropOffFunnel({ progress }: { progress: CourseProgress }) {
   );
 }
 
+type QuizRates = NonNullable<ReturnType<typeof getQuizPassRates>>;
+type CountryRevenue = NonNullable<ReturnType<typeof getCountryRevenue>>;
+
+const countryNames = new Map(COUNTRIES.map((c) => [c.code, c.name]));
+
+function QuizPanel({ quizzes }: { quizzes: QuizRates }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Quiz pass rates</CardTitle>
+        <CardDescription>
+          Enrolled students, one result each: their best attempt made in this
+          period.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {quizzes.length === 0 ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">
+            This course has no quizzes.
+          </p>
+        ) : (
+          <ul className="space-y-3">
+            {quizzes.map((quiz) => (
+              <li
+                key={quiz.quizId}
+                className="flex flex-wrap items-center justify-between gap-2 text-sm"
+              >
+                <div>
+                  <p className="font-medium">{quiz.title}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {quiz.lessonTitle}
+                  </p>
+                </div>
+                {quiz.passRate === null ? (
+                  <span className="text-muted-foreground">
+                    No attempts in this period
+                  </span>
+                ) : (
+                  <span className="tabular-nums">
+                    <span className="font-semibold">{quiz.passRate}%</span>{" "}
+                    <span className="text-muted-foreground">
+                      ({quiz.passed} of {quiz.attempted} passed)
+                    </span>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function CountryPanel({ revenue }: { revenue: CountryRevenue }) {
+  const { total, discounted, countries, pppEnabled } = revenue;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Revenue by buyer country</CardTitle>
+        <CardDescription>
+          Gross revenue from sales in this period.
+          {!pppEnabled &&
+            " Purchasing power parity is currently off for this course."}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {countries.length === 0 ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">
+            No sales in this period yet.
+          </p>
+        ) : (
+          <>
+            <p className="mb-4 text-sm">
+              <span className="text-2xl font-semibold tabular-nums">
+                {formatMoney(discounted)}
+              </span>{" "}
+              <span className="text-muted-foreground">
+                of {formatMoney(total)} came from discounted (PPP) regions
+              </span>
+            </p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b text-left text-muted-foreground">
+                    <th className="py-2 pr-4 font-medium">Country</th>
+                    <th className="py-2 pr-4 text-right font-medium">Sales</th>
+                    <th className="py-2 text-right font-medium">Revenue</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {countries.map((row) => (
+                    <tr
+                      key={row.country ?? "unknown"}
+                      className="border-b last:border-0"
+                    >
+                      <td className="py-2 pr-4">
+                        {row.country === null
+                          ? "Not recorded"
+                          : (countryNames.get(row.country) ?? row.country)}
+                        {row.discounted && (
+                          <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs font-medium">
+                            PPP region
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 pr-4 text-right tabular-nums">
+                        {row.sales}
+                      </td>
+                      <td className="py-2 text-right tabular-nums">
+                        {formatMoney(row.revenue)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 export function CourseDetailPanel({
   courses,
   courseId,
   progress,
+  quizzes,
+  countryRevenue,
   onSelectCourse,
 }: {
   courses: Courses;
   courseId: number | null;
   progress: CourseProgress | null;
+  quizzes: QuizRates | null;
+  countryRevenue: CountryRevenue | null;
   onSelectCourse: (courseId: string) => void;
 }) {
   if (courseId === null || progress === null) {
@@ -161,6 +295,10 @@ export function CourseDetailPanel({
           <DropOffFunnel progress={progress} />
         </>
       )}
+
+      {/* Outside the branch above: seats can be sold before anyone enrols. */}
+      {quizzes && <QuizPanel quizzes={quizzes} />}
+      {countryRevenue && <CountryPanel revenue={countryRevenue} />}
     </div>
   );
 }

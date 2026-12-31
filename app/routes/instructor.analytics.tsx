@@ -13,8 +13,10 @@ import {
 } from "~/lib/analytics";
 import {
   getAudience,
+  getCountryRevenue,
   getCourseProgress,
   getCourseRatings,
+  getQuizPassRates,
   getRevenueOverview,
   getTopBuyers,
   getUnansweredQuestionCount,
@@ -106,6 +108,10 @@ export async function loader({ request }: Route.LoaderArgs) {
     null;
   const progress =
     courseId === null ? null : getCourseProgress(instructorId, courseId);
+  const quizzes =
+    courseId === null ? null : getQuizPassRates(instructorId, courseId, range);
+  const countryRevenue =
+    courseId === null ? null : getCountryRevenue(instructorId, courseId, range);
 
   return {
     tab,
@@ -117,6 +123,8 @@ export async function loader({ request }: Route.LoaderArgs) {
     courses,
     courseId,
     progress,
+    quizzes,
+    countryRevenue,
   };
 }
 
@@ -382,6 +390,8 @@ export default function InstructorAnalytics({
     courses,
     courseId,
     progress,
+    quizzes,
+    countryRevenue,
   } = loaderData;
   const [, setSearchParams] = useSearchParams();
 
@@ -480,6 +490,8 @@ export default function InstructorAnalytics({
               courses={courses}
               courseId={courseId}
               progress={progress}
+              quizzes={quizzes}
+              countryRevenue={countryRevenue}
               onSelectCourse={(value) => setParam("course", value)}
             />
           </TabsContent>

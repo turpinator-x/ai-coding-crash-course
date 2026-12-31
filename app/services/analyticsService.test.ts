@@ -14,6 +14,8 @@ vi.mock("~/db", () => ({
 import {
   getAudience,
   getCourseProgress,
+  getCountryRevenue,
+  getQuizPassRates,
   getCourseRatings,
   getRevenueOverview,
   getStudentRevenue,
@@ -721,5 +723,142 @@ describe("listCourses", () => {
       "aaa-draft",
     ]);
     expect(listCourses(null)).toHaveLength(4);
+  });
+});
+
+function addQuiz(lessonId: number, title = "Quiz") {
+  return testDb
+    .insert(schema.quizzes)
+    .values({ lessonId, title, passingScore: 0.7 })
+    .returning()
+    .get();
+}
+
+function attempt(
+  userId: number,
+  quizId: number,
+  score: number,
+  attemptedAt = new Date().toISOString()
+) {
+  testDb
+    .insert(schema.quizAttempts)
+    .values({ userId, quizId, score, passed: score >= 0.7, attemptedAt })
+    .run();
+}
+
+describe("getQuizPassRates", () => {
+  const rates = (range: "7d" | "all" = "all") =>
+    getQuizPassRates(base.instructor.id, base.course.id, range);
+
+  it("counts each student once, by their best attempt", () => {
+    const [lesson] = addLessons(base.course.id, 1);
+    const quiz = addQuiz(lesson);
+    const ann = learner("ann", [lesson]);
+    const bob = learner("bob", [lesson]);
+    const cat = learner("cat", [lesson]);
+    attempt(ann.id, quiz.id, 0.4);
+    attempt(ann.id, quiz.id, 0.9);
+    attempt(bob.id, quiz.id, 0.8);
+    attempt(bob.id, quiz.id, 0.2); // a worse retake changes nothing
+    attempt(cat.id, quiz.id, 0.5);
+
+    expect(rates()).toEqual([
+      {
+        quizId: quiz.id,
+        title: "Quiz",
+        lessonTitle: "Lesson 1.1",
+        attempted: 3,
+        passed: 2,
+        passRate: 67,
+      },
+    ]);
+  });
+
+  it("uses only attempts inside the range", () => {
+    const [lesson] = addLessons(base.course.id, 1);
+    const quiz = addQuiz(lesson);
+    const ann = learner("ann", [lesson]);
+    attempt(ann.id, quiz.id, 0.9, "2026-01-01T00:00:00.000Z");
+    attempt(ann.id, quiz.id, 0.1);
+
+    expect(rates("7d")).toMatchObject([{ attempted: 1, passed: 0 }]);
+    expect(rates("all")).toMatchObject([{ attempted: 1, passed: 1 }]);
+  });
+
+  it("lists an unattempted quiz without a rate, in teaching order", () => {
+    const [first, second] = addLessons(base.course.id, 1, 1);
+    addQuiz(second, "Later");
+    addQuiz(first, "Earlier");
+    attempt(base.user.id, addQuiz(first, "Outsider").id, 1); // not enrolled
+
+    expect(rates()).toMatchObject([
+      { title: "Earlier", attempted: 0, passRate: null },
+      { title: "Outsider", attempted: 0, passRate: null },
+      { title: "Later", attempted: 0, passRate: null },
+    ]);
+  });
+
+  it("is empty without quizzes and null for someone else's course", () => {
+    const other = addInstructor("other@example.com");
+
+    expect(rates()).toEqual([]);
+    expect(getQuizPassRates(other.id, base.course.id, "all")).toBeNull();
+  });
+});
+
+describe("getCountryRevenue", () => {
+  function sellFrom(
+    country: string | null,
+    amountPaid: number,
+    createdAt = new Date().toISOString(),
+    courseId = base.course.id
+  ) {
+    testDb
+      .insert(schema.purchases)
+      .values({
+        userId: base.user.id,
+        courseId,
+        amountPaid,
+        country,
+        createdAt,
+      })
+      .run();
+  }
+
+  it("totals revenue by country, biggest first, including unrecorded ones", () => {
+    sellFrom("US", 5000);
+    sellFrom("IN", 2500);
+    sellFrom("IN", 2500);
+    sellFrom("NG", 1500);
+    sellFrom(null, 700);
+    sellFrom("US", 9900, undefined, addCourse(base.instructor.id, "x").id);
+
+    expect(
+      getCountryRevenue(base.instructor.id, base.course.id, "all")
+    ).toEqual({
+      pppEnabled: true,
+      total: 12200,
+      discounted: 6500,
+      countries: [
+        { country: "IN", revenue: 5000, sales: 2, discounted: true },
+        { country: "US", revenue: 5000, sales: 1, discounted: false },
+        { country: "NG", revenue: 1500, sales: 1, discounted: true },
+        { country: null, revenue: 700, sales: 1, discounted: false },
+      ],
+    });
+  });
+
+  it("respects the range", () => {
+    sellFrom("US", 5000, "2026-01-01T00:00:00.000Z");
+
+    expect(
+      getCountryRevenue(base.instructor.id, base.course.id, "7d")
+    ).toMatchObject({ total: 0, discounted: 0, countries: [] });
+  });
+
+  it("is null for someone else's course", () => {
+    const other = addInstructor("other@example.com");
+
+    expect(getCountryRevenue(other.id, base.course.id, "all")).toBeNull();
   });
 });
