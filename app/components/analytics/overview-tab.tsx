@@ -24,6 +24,7 @@ import type {
   getRatings,
   getRevenueOverTime,
   getRevenueSummary,
+  getTeamSeatCounts,
   getTopBuyers,
   getUnansweredQuestionCounts,
 } from "~/services/analyticsService";
@@ -34,6 +35,7 @@ export interface OverviewData {
   audience: ReturnType<typeof getAudienceCounts>;
   /** In cents, or null when nobody enrolled in the range. */
   averageRevenuePerStudent: ReturnType<typeof getAverageRevenuePerStudent>;
+  teamSeats: ReturnType<typeof getTeamSeatCounts>;
   topBuyers: ReturnType<typeof getTopBuyers>;
   questions: ReturnType<typeof getUnansweredQuestionCounts>;
   ratings: ReturnType<typeof getRatings>;
@@ -100,7 +102,7 @@ function TopBuyersCard({
             }
             hint={
               range === "all"
-                ? "The biggest customers are listed here after the first paid sale."
+                ? "Your biggest customers are listed here after the first paid sale."
                 : LONGER_RANGE_HINT
             }
           />
@@ -277,7 +279,13 @@ export function OverviewTab({
   data: OverviewData;
   range: AnalyticsRange;
 }) {
-  const { revenue, revenueOverTime, audience, averageRevenuePerStudent } = data;
+  const {
+    revenue,
+    revenueOverTime,
+    audience,
+    averageRevenuePerStudent,
+    teamSeats,
+  } = data;
   const { interval, points } = revenueOverTime;
   const feePercent = `${Math.round(PLATFORM_FEE_RATE * 100)}%`;
   const rangeLabel = ANALYTICS_RANGE_LABELS[range];
@@ -330,7 +338,7 @@ export function OverviewTab({
         </CardContent>
       </Card>
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Buyers"
           value={audience.buyers.toLocaleString("en-US")}
@@ -363,6 +371,16 @@ export function OverviewTab({
             ? "Needs at least one enrolled student."
             : "What each enrolled student paid, plus their share of any team purchase. Before the platform fee."}
         </StatCard>
+        <StatCard
+          label="Unused team seats (all time)"
+          value={teamSeats.unredeemed.toLocaleString("en-US")}
+        >
+          {teamSeats.seats === 0
+            ? "No team has bought seats yet."
+            : teamSeats.unredeemed === 0
+              ? "Every seat bought by a team has been claimed."
+              : `Not claimed yet, of ${teamSeats.seats.toLocaleString("en-US")} seats bought by teams.`}
+        </StatCard>
       </div>
 
       <TopBuyersCard buyers={data.topBuyers} range={range} />
@@ -375,10 +393,16 @@ export function OverviewTab({
   );
 }
 
-function StatCardsSkeleton() {
+function StatCardsSkeleton({
+  count,
+  className,
+}: {
+  count: number;
+  className: string;
+}) {
   return (
-    <div className="grid gap-4 md:grid-cols-3">
-      {Array.from({ length: 3 }).map((_, i) => (
+    <div className={cn("grid gap-4", className)}>
+      {Array.from({ length: count }).map((_, i) => (
         <Card key={i} className="gap-2">
           <CardHeader>
             <Skeleton className="h-5 w-28" />
@@ -410,9 +434,9 @@ function PanelSkeleton({ height }: { height: string }) {
 export function OverviewSkeleton() {
   return (
     <div className="space-y-6">
-      <StatCardsSkeleton />
+      <StatCardsSkeleton count={3} className="md:grid-cols-3" />
       <PanelSkeleton height="h-64" />
-      <StatCardsSkeleton />
+      <StatCardsSkeleton count={4} className="sm:grid-cols-2 xl:grid-cols-4" />
       <PanelSkeleton height="h-96" />
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <PanelSkeleton height="h-28" />

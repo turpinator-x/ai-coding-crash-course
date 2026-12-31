@@ -23,6 +23,7 @@ import {
   getRevenueByCountry,
   getRevenueOverTime,
   getRevenueSummary,
+  getTeamSeatCounts,
   getTopBuyers,
   getUnansweredQuestionCounts,
   needsFirstCourse,
@@ -614,6 +615,48 @@ describe("analyticsService", () => {
 
     it("is empty when nothing has sold", () => {
       expect(getTopBuyers(base.instructor.id, "all")).toEqual([]);
+    });
+  });
+
+  describe("getTeamSeatCounts", () => {
+    it("adds up every team's seats and the unredeemed ones, however old the purchase", () => {
+      const manager = createStudent("Purchasing Manager");
+      const lead = createStudent("Team Lead");
+      const ana = createStudent("Ana");
+      const second = createCourse(base.instructor.id, "second");
+      buyTeam(
+        manager.id,
+        base.course.id,
+        30_000,
+        [ana.id, null, null],
+        "2020-01-05T09:00:00.000Z"
+      );
+      buyTeam(lead.id, second.id, 20_000, [null, ana.id]);
+      buy(base.user.id, base.course.id, 10_000);
+
+      expect(getTeamSeatCounts(base.instructor.id)).toEqual({
+        seats: 5,
+        unredeemed: 3,
+      });
+    });
+
+    it("counts only seats on the given instructor's courses, or all for null", () => {
+      const other = createInstructor("Other Instructor");
+      const theirs = createCourse(other.id, "theirs");
+      buyTeam(base.user.id, base.course.id, 20_000, [null, null]);
+      buyTeam(base.user.id, theirs.id, 10_000, [null]);
+
+      expect(getTeamSeatCounts(other.id)).toEqual({ seats: 1, unredeemed: 1 });
+      expect(getTeamSeatCounts(null)).toEqual({ seats: 3, unredeemed: 3 });
+    });
+
+    it("is zero when no team has bought seats", () => {
+      buy(base.user.id, base.course.id, 10_000);
+
+      expect(getTeamSeatCounts(base.instructor.id)).toEqual({
+        seats: 0,
+        unredeemed: 0,
+      });
     });
   });
 

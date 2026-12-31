@@ -307,6 +307,26 @@ export function getTopBuyers(
 }
 
 /**
+ * Seats bought by teams and how many nobody has claimed, whoever the buyer.
+ * All time only: a seat stays unclaimed however long ago it was bought.
+ */
+export function getTeamSeatCounts(instructorId: number | null) {
+  const row = db
+    .select({
+      seats: count(),
+      unredeemed: sql<number>`count(case when ${coupons.redeemedByUserId} is null then 1 end)`,
+    })
+    .from(coupons)
+    .innerJoin(courses, eq(coupons.courseId, courses.id))
+    .where(
+      instructorId === null ? undefined : eq(courses.instructorId, instructorId)
+    )
+    .get();
+
+  return { seats: row?.seats ?? 0, unredeemed: row?.unredeemed ?? 0 };
+}
+
+/**
  * Student questions with no staff reply: those asked inside the range, and
  * every one still waiting, so a narrow range cannot hide the oldest.
  */
