@@ -16,6 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
+import { Figure } from "~/components/figure";
 
 // ─── Course Detail ───
 // One course's completion figures and lesson drop-off funnel. Plain HTML bars:
@@ -24,26 +25,6 @@ import {
 
 type Courses = ReturnType<typeof listCourses>;
 type CourseProgress = NonNullable<ReturnType<typeof getCourseProgress>>;
-
-function Headline({
-  label,
-  value,
-  hint,
-}: {
-  label: string;
-  value: string | number;
-  hint: string;
-}) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardDescription>{label} · all time</CardDescription>
-        <CardTitle className="text-3xl tabular-nums">{value}</CardTitle>
-        <p className="text-xs text-muted-foreground">{hint}</p>
-      </CardHeader>
-    </Card>
-  );
-}
 
 function DropOffFunnel({ progress }: { progress: CourseProgress }) {
   const { students, modules } = progress;
@@ -55,7 +36,7 @@ function DropOffFunnel({ progress }: { progress: CourseProgress }) {
         <CardDescription>
           Students who got at least as far as each lesson, out of {students}{" "}
           enrolled. The red figure is how many were lost since the lesson
-          before.
+          before; on the first lesson, it is those who never started.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
@@ -162,8 +143,8 @@ export function CourseDetailPanel({
       ) : (
         <>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Headline
-              label="Average progress"
+            <Figure
+              label="Average progress · all time"
               value={
                 progress.averageProgress === null
                   ? "—"
@@ -171,8 +152,8 @@ export function CourseDetailPanel({
               }
               hint="Lessons completed, averaged over enrolled students"
             />
-            <Headline
-              label="Students finished"
+            <Figure
+              label="Students finished · all time"
               value={progress.finished}
               hint="Completed every lesson, or marked complete"
             />

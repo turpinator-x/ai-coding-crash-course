@@ -23,6 +23,7 @@ import {
 } from "~/services/analyticsService";
 import { getUsersByRole } from "~/services/userService";
 import { CourseDetailPanel } from "~/components/course-detail-panel";
+import { Figure } from "~/components/figure";
 import { Button } from "~/components/ui/button";
 import {
   Card,
@@ -50,8 +51,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { AlertTriangle, BookOpen } from "lucide-react";
 
 // ─── Instructor Analytics ───
-// All page state (tab, range, instructor, course) lives in the URL and is read by the
-// loader. The arithmetic lives in analyticsService.
+// All page state (tab, range, instructor, course) lives in the URL and is read
+// by the loader. The arithmetic lives in analyticsService.
 
 const ALL_INSTRUCTORS = "all";
 
@@ -136,26 +137,6 @@ function formatPeriod(date: string) {
 const chartConfig = {
   gross: { label: "Gross revenue", color: "var(--chart-1)" },
 } satisfies ChartConfig;
-
-function Figure({
-  label,
-  value,
-  hint,
-}: {
-  label: string;
-  value: string | number;
-  hint: string;
-}) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardDescription>{label}</CardDescription>
-        <CardTitle className="text-3xl tabular-nums">{value}</CardTitle>
-        <p className="text-xs text-muted-foreground">{hint}</p>
-      </CardHeader>
-    </Card>
-  );
-}
 
 function RevenuePanel({ revenue }: { revenue: Revenue }) {
   return (

@@ -405,7 +405,7 @@ export function getCourseProgress(
     .all();
 
   const byUser = new Map(perStudent.map((row) => [row.userId, row]));
-  const marked = new Set(
+  const markedComplete = new Set(
     enrolled.filter((e) => e.completedAt !== null).map((e) => e.userId)
   );
   const studentIds = [...new Set(enrolled.map((e) => e.userId))];
@@ -413,7 +413,7 @@ export function getCourseProgress(
 
   const finished = studentIds.filter(
     (id) =>
-      marked.has(id) ||
+      markedComplete.has(id) ||
       (outline.length > 0 && byUser.get(id)?.completed === outline.length)
   ).length;
 
@@ -453,7 +453,6 @@ export function getCourseProgress(
       };
       courseModules.push(current);
     }
-    current.drop += drop;
     current.lessons.push({
       id: lesson.lessonId,
       title: lesson.title,
@@ -461,6 +460,14 @@ export function getCourseProgress(
       drop,
     });
   }
+
+  // A module loses those who reached it but not the next one, so stalling on
+  // its last lesson counts against it rather than the module that follows.
+  courseModules.forEach((courseModule, i) => {
+    const survivors =
+      courseModules[i + 1]?.reached ?? courseModule.lessons.at(-1)!.reached;
+    courseModule.drop = courseModule.reached - survivors;
+  });
 
   return { students, averageProgress, finished, modules: courseModules };
 }

@@ -622,7 +622,7 @@ describe("getCourseProgress funnel", () => {
     expect(funnel()).toEqual([1, 1, 0]);
   });
 
-  it("orders lessons by module, then position, and reports each drop", () => {
+  it("orders lessons by module and charges each loss to the module they stalled in", () => {
     const ids = addLessons(base.course.id, 2, 2);
     learner("ann", ids, 0, 1, 2, 3);
     learner("bob", ids, 0);
@@ -635,7 +635,7 @@ describe("getCourseProgress funnel", () => {
       {
         title: "Module 1",
         reached: 3,
-        drop: 3,
+        drop: 2,
         lessons: [
           { title: "Lesson 1.1", reached: 3, drop: 1 },
           { title: "Lesson 1.2", reached: 1, drop: 2 },
