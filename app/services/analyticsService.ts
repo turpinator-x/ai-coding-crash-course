@@ -1,4 +1,14 @@
-import { and, asc, eq, gte, isNotNull, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  or,
+  sql,
+} from "drizzle-orm";
 import { db } from "~/db";
 import {
   courses,
@@ -9,8 +19,11 @@ import {
   lessons,
   modules,
   purchases,
+  quizAttempts,
+  quizzes,
 } from "~/db/schema";
 import { PLATFORM_FEE_RATE, type AnalyticsRange } from "~/lib/analytics";
+import { COUNTRIES, getTierForCountry, type PppTier } from "~/lib/ppp";
 
 // ─── Analytics Service ───
 // Aggregate queries behind the instructor analytics page. Every figure is a
@@ -260,5 +273,121 @@ export function getCourseProgress(courseId: number) {
     modules: funnelModules,
     largestDropLessonId:
       largestDropLessons.length === 1 ? largestDropLessons[0].id : null,
+  };
+}
+
+/**
+ * How enrolled students do on each of a course's quizzes, in course order.
+ * Someone who retook a quiz counts once, by their best attempt inside the
+ * range, judged against the quiz's current passing score. passRate is a
+ * fraction from 0 to 1, or null when nobody attempted the quiz in the range.
+ */
+export function getQuizPassRates(courseId: number, range: AnalyticsRange) {
+  const cutoff = getRangeCutoff(range);
+  const bestAttempts = db
+    .select({
+      quizId: quizAttempts.quizId,
+      score: sql<number>`max(${quizAttempts.score})`.as("best_score"),
+    })
+    .from(quizAttempts)
+    .where(
+      and(
+        inArray(
+          quizAttempts.userId,
+          db
+            .select({ userId: enrollments.userId })
+            .from(enrollments)
+            .where(eq(enrollments.courseId, courseId))
+        ),
+        cutoff ? gte(quizAttempts.attemptedAt, cutoff.toISOString()) : undefined
+      )
+    )
+    .groupBy(quizAttempts.quizId, quizAttempts.userId)
+    .as("best_attempts");
+
+  return db
+    .select({
+      id: quizzes.id,
+      title: quizzes.title,
+      lessonTitle: lessons.title,
+      passingScore: quizzes.passingScore,
+      students: sql<number>`count(${bestAttempts.score})`,
+      passed: sql<number>`count(case when ${bestAttempts.score} >= ${quizzes.passingScore} then 1 end)`,
+    })
+    .from(quizzes)
+    .innerJoin(lessons, eq(quizzes.lessonId, lessons.id))
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .leftJoin(bestAttempts, eq(bestAttempts.quizId, quizzes.id))
+    .where(eq(modules.courseId, courseId))
+    .groupBy(quizzes.id)
+    .orderBy(
+      asc(modules.position),
+      asc(modules.id),
+      asc(lessons.position),
+      asc(lessons.id),
+      asc(quizzes.id)
+    )
+    .all()
+    .map((quiz) => ({
+      ...quiz,
+      passRate: quiz.students > 0 ? quiz.passed / quiz.students : null,
+    }));
+}
+
+/**
+ * Where a course's revenue comes from, highest-earning country first.
+ *
+ * A country's tier is its purchasing-power tier today, which is not proof of
+ * what a buyer paid: prices change, and a course can turn the discount off.
+ * Sales with no recorded country have a null country and tier, and are kept
+ * apart from the full-price countries. Shares are fractions of the total.
+ */
+export function getRevenueByCountry(courseId: number, range: AnalyticsRange) {
+  const cutoff = getRangeCutoff(range);
+  const gross = sql<number>`sum(${purchases.amountPaid})`;
+
+  const countries = db
+    .select({
+      country: purchases.country,
+      buyers: sql<number>`count(distinct ${purchases.userId})`,
+      gross,
+    })
+    .from(purchases)
+    .where(
+      and(
+        eq(purchases.courseId, courseId),
+        cutoff ? gte(purchases.createdAt, cutoff.toISOString()) : undefined
+      )
+    )
+    .groupBy(purchases.country)
+    .orderBy(desc(gross), asc(purchases.country))
+    .all()
+    .map((row) => ({
+      ...row,
+      name:
+        row.country === null
+          ? "Unknown"
+          : (COUNTRIES.find(({ code }) => code === row.country)?.name ??
+            row.country),
+      tier: row.country === null ? null : getTierForCountry(row.country),
+    }));
+
+  const total = countries.reduce((sum, row) => sum + row.gross, 0);
+
+  function sumRegion(includes: (tier: PppTier | null) => boolean) {
+    const regionGross = countries
+      .filter(({ tier }) => includes(tier))
+      .reduce((sum, row) => sum + row.gross, 0);
+    return { gross: regionGross, share: total > 0 ? regionGross / total : 0 };
+  }
+
+  return {
+    gross: total,
+    countries,
+    regions: {
+      fullPrice: sumRegion((tier) => tier === 1),
+      discounted: sumRegion((tier) => tier !== null && tier > 1),
+      unknown: sumRegion((tier) => tier === null),
+    },
   };
 }

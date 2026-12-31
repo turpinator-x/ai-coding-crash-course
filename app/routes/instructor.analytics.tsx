@@ -33,6 +33,8 @@ import {
 import { cn } from "~/lib/utils";
 import {
   getCourseProgress,
+  getQuizPassRates,
+  getRevenueByCountry,
   getRevenueOverTime,
   getRevenueSummary,
   needsFirstCourse,
@@ -69,6 +71,7 @@ function loadOverview(
  */
 function loadCourseDetail(
   instructorId: number | null,
+  range: AnalyticsRange,
   searchParams: URLSearchParams
 ): CourseDetailData {
   const courses = (
@@ -94,7 +97,12 @@ function loadCourseDetail(
 
   return {
     courses,
-    selected: { course, progress: getCourseProgress(course.id) },
+    selected: {
+      course,
+      progress: getCourseProgress(course.id),
+      quizzes: getQuizPassRates(course.id, range),
+      revenue: getRevenueByCountry(course.id, range),
+    },
   };
 }
 
@@ -134,7 +142,7 @@ export async function loader({ request, url }: Route.LoaderArgs) {
         : null,
     courseDetail:
       tab === "course" && !showEmptyState
-        ? loadCourseDetail(instructorId, url.searchParams)
+        ? loadCourseDetail(instructorId, range, url.searchParams)
         : null,
   };
 }
@@ -310,6 +318,7 @@ export default function InstructorAnalytics({
             ) : (
               <CourseDetailTab
                 data={courseDetail}
+                range={range}
                 onCourseChange={(courseId) => changeParam("course", courseId)}
               />
             )}

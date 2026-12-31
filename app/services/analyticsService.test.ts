@@ -16,6 +16,8 @@ vi.mock("~/db", () => ({
 // Import after mock so the module picks up our test db
 import {
   getCourseProgress,
+  getQuizPassRates,
+  getRevenueByCountry,
   getRevenueOverTime,
   getRevenueSummary,
   needsFirstCourse,
@@ -286,67 +288,69 @@ describe("analyticsService", () => {
     });
   });
 
-  describe("getCourseProgress", () => {
-    /** Adds one module per entry, each with that many lessons, in order. */
-    function createLessons(courseId: number, lessonsPerModule: number[]) {
-      return lessonsPerModule.flatMap((lessonCount, moduleIndex) => {
-        const module = testDb
-          .insert(schema.modules)
-          .values({
-            courseId,
-            title: `Module ${moduleIndex + 1}`,
-            position: moduleIndex + 1,
-          })
-          .returning()
-          .get();
+  // ─── Fixtures for one course's lessons and students ───
 
-        return Array.from({ length: lessonCount }, (_, lessonIndex) =>
-          testDb
-            .insert(schema.lessons)
-            .values({
-              moduleId: module.id,
-              title: `Lesson ${moduleIndex + 1}.${lessonIndex + 1}`,
-              position: lessonIndex + 1,
-            })
-            .returning()
-            .get()
-        );
-      });
-    }
-
-    let studentCount = 0;
-
-    function enrollStudent(courseId: number, completedAt?: string) {
-      studentCount += 1;
-      const student = testDb
-        .insert(schema.users)
+  /** Adds one module per entry, each with that many lessons, in order. */
+  function createLessons(courseId: number, lessonsPerModule: number[]) {
+    return lessonsPerModule.flatMap((lessonCount, moduleIndex) => {
+      const module = testDb
+        .insert(schema.modules)
         .values({
-          name: `Student ${studentCount}`,
-          email: `student.${studentCount}@example.com`,
-          role: schema.UserRole.Student,
+          courseId,
+          title: `Module ${moduleIndex + 1}`,
+          position: moduleIndex + 1,
         })
         .returning()
         .get();
-      testDb
-        .insert(schema.enrollments)
-        .values({ userId: student.id, courseId, completedAt })
-        .run();
-      return student;
-    }
 
-    function recordProgress(
-      userId: number,
-      lessons: { id: number }[],
-      status = schema.LessonProgressStatus.Completed
-    ) {
-      for (const lesson of lessons) {
+      return Array.from({ length: lessonCount }, (_, lessonIndex) =>
         testDb
-          .insert(schema.lessonProgress)
-          .values({ userId, lessonId: lesson.id, status })
-          .run();
-      }
-    }
+          .insert(schema.lessons)
+          .values({
+            moduleId: module.id,
+            title: `Lesson ${moduleIndex + 1}.${lessonIndex + 1}`,
+            position: lessonIndex + 1,
+          })
+          .returning()
+          .get()
+      );
+    });
+  }
 
+  let studentCount = 0;
+
+  function enrollStudent(courseId: number, completedAt?: string) {
+    studentCount += 1;
+    const student = testDb
+      .insert(schema.users)
+      .values({
+        name: `Student ${studentCount}`,
+        email: `student.${studentCount}@example.com`,
+        role: schema.UserRole.Student,
+      })
+      .returning()
+      .get();
+    testDb
+      .insert(schema.enrollments)
+      .values({ userId: student.id, courseId, completedAt })
+      .run();
+    return student;
+  }
+
+  function recordProgress(
+    userId: number,
+    lessons: { id: number }[],
+    status = schema.LessonProgressStatus.Completed
+  ) {
+    for (const lesson of lessons) {
+      testDb
+        .insert(schema.lessonProgress)
+        .values({ userId, lessonId: lesson.id, status })
+        .run();
+    }
+  }
+
+  describe("getCourseProgress", () => {
     it("averages progress over everyone enrolled, separately from who finished", () => {
       const lessons = createLessons(base.course.id, [2, 2]);
       recordProgress(enrollStudent(base.course.id).id, lessons);
@@ -649,5 +653,251 @@ describe("analyticsService", () => {
         expect(funnel.largestDropLessonId).toBe(largestFirst[0].id);
       }
     );
+  });
+
+  describe("getQuizPassRates", () => {
+    function createQuiz(lessonId: number, title: string, passingScore = 0.7) {
+      return testDb
+        .insert(schema.quizzes)
+        .values({ lessonId, title, passingScore })
+        .returning()
+        .get();
+    }
+
+    function attempt(
+      userId: number,
+      quiz: { id: number; passingScore: number },
+      score: number,
+      attemptedAt = new Date().toISOString()
+    ) {
+      testDb
+        .insert(schema.quizAttempts)
+        .values({
+          userId,
+          quizId: quiz.id,
+          score,
+          passed: score >= quiz.passingScore,
+          attemptedAt,
+        })
+        .run();
+    }
+
+    it("counts a student who failed and later passed once, as a pass", () => {
+      const [lesson] = createLessons(base.course.id, [1]);
+      const quiz = createQuiz(lesson.id, "Basics");
+      const retaker = enrollStudent(base.course.id);
+      attempt(retaker.id, quiz, 0.3);
+      attempt(retaker.id, quiz, 1);
+      attempt(enrollStudent(base.course.id).id, quiz, 0.5);
+
+      // Two students, one passed. By attempts it would be 1 of 3.
+      expect(getQuizPassRates(base.course.id, "all")).toEqual([
+        {
+          id: quiz.id,
+          title: "Basics",
+          lessonTitle: "Lesson 1.1",
+          passingScore: 0.7,
+          students: 2,
+          passed: 1,
+          passRate: 0.5,
+        },
+      ]);
+    });
+
+    it("judges each quiz against its own passing score, whatever the attempt recorded", () => {
+      const [first, second] = createLessons(base.course.id, [2]);
+      const strict = createQuiz(first.id, "Strict", 0.8);
+      const lenient = createQuiz(second.id, "Lenient", 0.6);
+      const student = enrollStudent(base.course.id);
+      attempt(student.id, strict, 0.7);
+      // Exactly the passing score is a pass.
+      attempt(student.id, lenient, 0.6);
+      // Recorded as a fail, before the instructor lowered the bar to 0.6.
+      attempt(
+        enrollStudent(base.course.id).id,
+        { ...lenient, passingScore: 0.9 },
+        0.7
+      );
+
+      expect(getQuizPassRates(base.course.id, "all")).toMatchObject([
+        { title: "Strict", students: 1, passed: 0, passRate: 0 },
+        { title: "Lenient", students: 2, passed: 2, passRate: 1 },
+      ]);
+    });
+
+    it("has no pass rate for a quiz nobody has attempted", () => {
+      const [lesson] = createLessons(base.course.id, [1]);
+      createQuiz(lesson.id, "Untouched");
+      enrollStudent(base.course.id);
+
+      expect(getQuizPassRates(base.course.id, "all")).toMatchObject([
+        { title: "Untouched", students: 0, passed: 0, passRate: null },
+      ]);
+    });
+
+    it("uses the best attempt made inside the range", () => {
+      setNow("2026-06-30T15:00:00.000Z");
+      const [lesson] = createLessons(base.course.id, [1]);
+      const quiz = createQuiz(lesson.id, "Basics");
+      const student = enrollStudent(base.course.id);
+      attempt(student.id, quiz, 1, "2026-06-23T23:59:59.999Z");
+      attempt(student.id, quiz, 0.2, "2026-06-24T00:00:00.000Z");
+
+      const passed = (range: AnalyticsRange) =>
+        getQuizPassRates(base.course.id, range).map(({ students, passed }) => [
+          students,
+          passed,
+        ]);
+
+      expect(passed("7d")).toEqual([[1, 0]]);
+      expect(passed("30d")).toEqual([[1, 1]]);
+    });
+
+    it("leaves out people no longer enrolled, and counts a repeated enrolment once", () => {
+      const [lesson] = createLessons(base.course.id, [1]);
+      const quiz = createQuiz(lesson.id, "Basics");
+      const student = enrollStudent(base.course.id);
+      testDb
+        .insert(schema.enrollments)
+        .values({ userId: student.id, courseId: base.course.id })
+        .run();
+      attempt(student.id, quiz, 1);
+      attempt(base.user.id, quiz, 0);
+
+      expect(getQuizPassRates(base.course.id, "all")).toMatchObject([
+        { students: 1, passed: 1 },
+      ]);
+    });
+
+    it("lists only this course's quizzes, in course order", () => {
+      const other = createCourse(base.instructor.id, "second");
+      createQuiz(createLessons(other.id, [1])[0].id, "Elsewhere");
+      const lessons = createLessons(base.course.id, [1, 2]);
+      createQuiz(lessons[2].id, "Third");
+      createQuiz(lessons[0].id, "First");
+      createQuiz(lessons[1].id, "Second");
+
+      expect(
+        getQuizPassRates(base.course.id, "all").map(({ title }) => title)
+      ).toEqual(["First", "Second", "Third"]);
+    });
+
+    it("is empty for a course with no quizzes", () => {
+      createLessons(base.course.id, [2]);
+
+      expect(getQuizPassRates(base.course.id, "all")).toEqual([]);
+    });
+  });
+
+  describe("getRevenueByCountry", () => {
+    function sellIn(
+      country: string | null,
+      amountPaid: number,
+      {
+        userId = base.user.id,
+        courseId = base.course.id,
+        createdAt = new Date().toISOString(),
+      } = {}
+    ) {
+      testDb
+        .insert(schema.purchases)
+        .values({ userId, courseId, amountPaid, country, createdAt })
+        .run();
+    }
+
+    it("adds up revenue and distinct buyers per country, highest first", () => {
+      const ana = enrollStudent(base.course.id);
+      sellIn("IN", 2_000);
+      sellIn("US", 5_000);
+      sellIn("IN", 1_000);
+      sellIn("IN", 500, { userId: ana.id });
+
+      expect(getRevenueByCountry(base.course.id, "all").countries).toEqual([
+        {
+          country: "US",
+          name: "United States",
+          tier: 1,
+          buyers: 1,
+          gross: 5_000,
+        },
+        { country: "IN", name: "India", tier: 3, buyers: 2, gross: 3_500 },
+      ]);
+    });
+
+    it("keeps sales with no recorded country apart from full-price countries", () => {
+      sellIn("US", 5_000);
+      sellIn(null, 3_000);
+
+      const { countries, regions } = getRevenueByCountry(base.course.id, "all");
+
+      expect(countries).toEqual([
+        {
+          country: "US",
+          name: "United States",
+          tier: 1,
+          buyers: 1,
+          gross: 5_000,
+        },
+        { country: null, name: "Unknown", tier: null, buyers: 1, gross: 3_000 },
+      ]);
+      expect(regions).toMatchObject({
+        fullPrice: { gross: 5_000 },
+        unknown: { gross: 3_000 },
+      });
+    });
+
+    it("totals the discounted tiers together, with each region's share", () => {
+      sellIn("US", 5_000);
+      sellIn("PL", 2_500);
+      sellIn("IN", 1_500);
+      sellIn("NG", 500);
+      sellIn(null, 500);
+
+      expect(getRevenueByCountry(base.course.id, "all")).toMatchObject({
+        gross: 10_000,
+        regions: {
+          fullPrice: { gross: 5_000, share: 0.5 },
+          discounted: { gross: 4_500, share: 0.45 },
+          unknown: { gross: 500, share: 0.05 },
+        },
+      });
+    });
+
+    it("lists a country without a tier of its own by code, at full price as checkout does", () => {
+      sellIn("IT", 1_000);
+
+      expect(
+        getRevenueByCountry(base.course.id, "all").countries
+      ).toMatchObject([{ country: "IT", name: "IT", tier: 1 }]);
+    });
+
+    it("counts only this course's sales, inside the range", () => {
+      setNow("2026-06-30T15:00:00.000Z");
+      const other = createCourse(base.instructor.id, "second");
+      sellIn("US", 1_000, { createdAt: "2026-06-23T23:59:59.999Z" });
+      sellIn("US", 200, { createdAt: "2026-06-24T00:00:00.000Z" });
+      sellIn("US", 30, { courseId: other.id });
+
+      expect(getRevenueByCountry(base.course.id, "7d").gross).toBe(200);
+      expect(getRevenueByCountry(base.course.id, "all").gross).toBe(1_200);
+    });
+
+    it("has shares of zero, not NaN, when every sale was free", () => {
+      sellIn("US", 0);
+
+      expect(getRevenueByCountry(base.course.id, "all")).toMatchObject({
+        gross: 0,
+        countries: [{ country: "US", buyers: 1, gross: 0 }],
+        regions: { fullPrice: { gross: 0, share: 0 } },
+      });
+    });
+
+    it("lists no countries for a course with no sales", () => {
+      expect(getRevenueByCountry(base.course.id, "all")).toMatchObject({
+        gross: 0,
+        countries: [],
+        regions: { discounted: { gross: 0, share: 0 } },
+      });
+    });
   });
 });
