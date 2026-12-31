@@ -1,4 +1,4 @@
-import { eq, and, gte, inArray, sql } from "drizzle-orm";
+import { eq, and, inArray, sql } from "drizzle-orm";
 import { db } from "~/db";
 import { courseRatings, courses } from "~/db/schema";
 import { MIN_RATING, MAX_RATING } from "~/lib/ratings";
@@ -28,10 +28,7 @@ export function findRating(userId: number, courseId: number) {
     .select()
     .from(courseRatings)
     .where(
-      and(
-        eq(courseRatings.userId, userId),
-        eq(courseRatings.courseId, courseId)
-      )
+      and(eq(courseRatings.userId, userId), eq(courseRatings.courseId, courseId))
     )
     .get();
 }
@@ -70,12 +67,10 @@ export function getCourseRatingSummary(courseId: number): CourseRatingSummary {
 
 /**
  * Rating summaries for many courses in one query — for list pages that would
- * otherwise fire a query per course. Pass since to count only ratings given or
- * changed at or after that timestamp.
+ * otherwise fire a query per course.
  */
 export function getCourseRatingSummaries(
-  courseIds: number[],
-  since: string | null = null
+  courseIds: number[]
 ): Map<number, CourseRatingSummary> {
   const summaries = new Map<number, CourseRatingSummary>();
 
@@ -88,12 +83,7 @@ export function getCourseRatingSummaries(
       count: sql<number>`count(*)`,
     })
     .from(courseRatings)
-    .where(
-      and(
-        inArray(courseRatings.courseId, courseIds),
-        since === null ? undefined : gte(courseRatings.updatedAt, since)
-      )
-    )
+    .where(inArray(courseRatings.courseId, courseIds))
     .groupBy(courseRatings.courseId)
     .all();
 
@@ -152,10 +142,7 @@ export function deleteRating(userId: number, courseId: number) {
   return db
     .delete(courseRatings)
     .where(
-      and(
-        eq(courseRatings.userId, userId),
-        eq(courseRatings.courseId, courseId)
-      )
+      and(eq(courseRatings.userId, userId), eq(courseRatings.courseId, courseId))
     )
     .returning()
     .get();

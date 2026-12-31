@@ -6,7 +6,7 @@
 
 **Blocked by:** None — can start immediately
 
-**Status:** resolved
+**Status:** ready-for-agent
 
 ## What to build
 

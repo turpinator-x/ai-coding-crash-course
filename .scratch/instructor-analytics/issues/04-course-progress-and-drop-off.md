@@ -6,7 +6,7 @@
 
 **Blocked by:** 02
 
-**Status:** resolved
+**Status:** ready-for-agent
 
 ## What to build
 

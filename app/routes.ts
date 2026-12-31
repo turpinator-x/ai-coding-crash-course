@@ -19,7 +19,6 @@ export default [
       "routes/courses.$slug.lessons.$lessonId.tsx"
     ),
     route("instructor", "routes/instructor.tsx"),
-    route("instructor/analytics", "routes/instructor.analytics.tsx"),
     route("instructor/new", "routes/instructor.new.tsx"),
     route("instructor/questions", "routes/instructor.questions.tsx"),
     route("instructor/:courseId", "routes/instructor.$courseId.tsx"),
