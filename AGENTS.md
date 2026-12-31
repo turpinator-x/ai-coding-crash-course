@@ -12,4 +12,4 @@ Requests flow **route → service → Drizzle**. Routes own HTTP concerns and re
 
 ### Issue tracker
 
-Issues and specs live as GitHub issues on turpinator-x/ai-coding-crash-course, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues and specs live as markdown files under `.scratch/`. See `docs/agents/issue-tracker.md`.
