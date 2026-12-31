@@ -81,6 +81,16 @@ describe("getRevenueOverview", () => {
     });
   });
 
+  it("rounds a fee below the half cent down", () => {
+    sell(base.course.id, 1001);
+
+    // 20% of 1001 is 200.2
+    expect(getRevenueOverview(base.instructor.id, "all")).toMatchObject({
+      fee: 200,
+      net: 801,
+    });
+  });
+
   it("spans every instructor when none is given", () => {
     const other = addInstructor("other@example.com");
     const otherCourse = addCourse(other.id, "other-course");
@@ -180,6 +190,17 @@ describe("getRevenueOverview with no data", () => {
       series: [],
     });
   });
+
+  it("zero-fills a bounded range", () => {
+    const idle = addInstructor("idle@example.com");
+
+    const overview = getRevenueOverview(idle.id, "7d");
+
+    expect(overview).toMatchObject({ gross: 0, fee: 0, net: 0 });
+    expect(overview.series.map((point) => point.gross)).toEqual(
+      Array(8).fill(0)
+    );
+  });
 });
 
 describe("hasPublishedCourses", () => {
@@ -195,7 +216,20 @@ describe("hasPublishedCourses", () => {
     expect(hasPublishedCourses(other.id)).toBe(false);
   });
 
+  it("is false for an instructor with no courses at all", () => {
+    const idle = addInstructor("idle@example.com");
+
+    expect(hasPublishedCourses(idle.id)).toBe(false);
+  });
+
   it("looks across every instructor when none is given", () => {
+    testDb
+      .update(schema.courses)
+      .set({ status: schema.CourseStatus.Draft })
+      .run();
+    expect(hasPublishedCourses(null)).toBe(false);
+
+    addCourse(addInstructor("other@example.com").id, "other-course");
     expect(hasPublishedCourses(null)).toBe(true);
   });
 });

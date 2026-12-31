@@ -16,3 +16,8 @@ export function formatMoney(cents: number) {
     currency: "USD",
   }).format(cents / 100);
 }
+
+/** Cents to dollars without forced decimals, for chart axis ticks: 25000 → "$250". */
+export function formatAxisMoney(cents: number) {
+  return `$${(cents / 100).toLocaleString("en-US")}`;
+}

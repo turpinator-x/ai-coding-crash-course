@@ -7,6 +7,7 @@ import { requireInstructorOrAdmin } from "~/lib/access.server";
 import {
   ANALYTICS_RANGES,
   PLATFORM_FEE_RATE,
+  formatAxisMoney,
   formatMoney,
   type AnalyticsRange,
 } from "~/lib/analytics";
@@ -166,9 +167,7 @@ function RevenuePanel({ revenue }: { revenue: Revenue }) {
                   minTickGap={24}
                 />
                 <YAxis
-                  tickFormatter={(cents) =>
-                    `$${(cents / 100).toLocaleString("en-US")}`
-                  }
+                  tickFormatter={formatAxisMoney}
                   tickLine={false}
                   axisLine={false}
                   width={64}
