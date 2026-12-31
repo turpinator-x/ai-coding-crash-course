@@ -14,6 +14,7 @@ import {
   CourseDetailTab,
   type CourseDetailData,
 } from "~/components/analytics/course-detail-tab";
+import { LabelledSelect } from "~/components/analytics/labelled-select";
 import {
   OverviewSkeleton,
   OverviewTab,
@@ -282,23 +283,19 @@ export default function InstructorAnalytics({
           </p>
         </div>
         {isAdmin && (
-          <label className="flex w-full flex-col gap-1 text-sm font-medium sm:w-64">
-            Instructor
-            <select
-              value={params.get("instructor") ?? ""}
-              onChange={(event) =>
-                changeParam("instructor", event.target.value)
-              }
-              className="h-10 rounded-md border border-input bg-background px-3 text-sm font-normal ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="">All instructors</option>
-              {instructors.map((instructor) => (
-                <option key={instructor.id} value={instructor.id}>
-                  {instructor.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <LabelledSelect
+            label="Instructor"
+            value={params.get("instructor") ?? ""}
+            onChange={(value) => changeParam("instructor", value)}
+            className="sm:w-64"
+          >
+            <option value="">All instructors</option>
+            {instructors.map((instructor) => (
+              <option key={instructor.id} value={instructor.id}>
+                {instructor.name}
+              </option>
+            ))}
+          </LabelledSelect>
         )}
       </div>
 

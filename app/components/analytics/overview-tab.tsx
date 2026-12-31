@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { RevenueChart } from "~/components/analytics/revenue-chart";
+import { StatCard, StatCardSkeleton } from "~/components/analytics/stat-card";
 import { StarRating } from "~/components/star-rating";
 import { Button } from "~/components/ui/button";
 import {
@@ -41,30 +41,6 @@ export interface OverviewData {
   ratings: ReturnType<typeof getRatings>;
 }
 
-function StatCard({
-  label,
-  value,
-  children,
-}: {
-  label: string;
-  value: string;
-  children: ReactNode;
-}) {
-  return (
-    <Card className="gap-2">
-      <CardHeader>
-        <CardDescription>{label}</CardDescription>
-        <CardTitle className="text-3xl font-bold tabular-nums">
-          {value}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="text-sm text-muted-foreground">
-        {children}
-      </CardContent>
-    </Card>
-  );
-}
-
 function PanelEmpty({ title, hint }: { title: string; hint: string }) {
   return (
     <div className="flex flex-col items-center justify-center py-6 text-center">
@@ -74,7 +50,27 @@ function PanelEmpty({ title, hint }: { title: string; hint: string }) {
   );
 }
 
-const LONGER_RANGE_HINT = "Choose a longer range to look further back.";
+/** For a panel that is empty because of the range, or because nothing exists. */
+function RangeEmpty({
+  range,
+  subject,
+  hint,
+}: {
+  range: AnalyticsRange;
+  /** Completes "No … yet" and "No … in this range". */
+  subject: string;
+  /** What will appear here, shown when even all time is empty. */
+  hint: string;
+}) {
+  return range === "all" ? (
+    <PanelEmpty title={`No ${subject} yet`} hint={hint} />
+  ) : (
+    <PanelEmpty
+      title={`No ${subject} in this range`}
+      hint="Choose a longer range to look further back."
+    />
+  );
+}
 
 function TopBuyersCard({
   buyers,
@@ -96,15 +92,10 @@ function TopBuyersCard({
       </CardHeader>
       <CardContent>
         {buyers.length === 0 ? (
-          <PanelEmpty
-            title={
-              range === "all" ? "No buyers yet" : "No buyers in this range"
-            }
-            hint={
-              range === "all"
-                ? "Your biggest customers are listed here after the first paid sale."
-                : LONGER_RANGE_HINT
-            }
+          <RangeEmpty
+            range={range}
+            subject="buyers"
+            hint="Your biggest customers are listed here after the first paid sale."
           />
         ) : (
           <ol className="divide-y divide-border">
@@ -234,15 +225,10 @@ function RatingsCard({
       </CardHeader>
       <CardContent>
         {ratings.count === 0 ? (
-          <PanelEmpty
-            title={
-              range === "all" ? "No ratings yet" : "No ratings in this range"
-            }
-            hint={
-              range === "all"
-                ? "Star ratings from students appear here."
-                : LONGER_RANGE_HINT
-            }
+          <RangeEmpty
+            range={range}
+            subject="ratings"
+            hint="Star ratings from students appear here."
           />
         ) : (
           <>
@@ -319,17 +305,10 @@ export function OverviewTab({
         <CardContent>
           {points.length === 0 ? (
             <div className="flex h-64 items-center justify-center">
-              <PanelEmpty
-                title={
-                  range === "all"
-                    ? "No paid sales yet"
-                    : "No paid sales in this range"
-                }
-                hint={
-                  range === "all"
-                    ? "Revenue appears here after the first paid sale."
-                    : LONGER_RANGE_HINT
-                }
+              <RangeEmpty
+                range={range}
+                subject="paid sales"
+                hint="Revenue appears here after the first paid sale."
               />
             </div>
           ) : (
@@ -403,15 +382,7 @@ function StatCardsSkeleton({
   return (
     <div className={cn("grid gap-4", className)}>
       {Array.from({ length: count }).map((_, i) => (
-        <Card key={i} className="gap-2">
-          <CardHeader>
-            <Skeleton className="h-5 w-28" />
-            <Skeleton className="h-8 w-36" />
-          </CardHeader>
-          <CardContent>
-            <Skeleton className="h-5 w-full max-w-60" />
-          </CardContent>
-        </Card>
+        <StatCardSkeleton key={i} />
       ))}
     </div>
   );

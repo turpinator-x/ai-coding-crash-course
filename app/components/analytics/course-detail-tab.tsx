@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { LabelledSelect } from "~/components/analytics/labelled-select";
+import { StatCard, StatCardSkeleton } from "~/components/analytics/stat-card";
 import {
   Card,
   CardContent,
@@ -67,21 +69,19 @@ export function CourseDetailTab({
 
   return (
     <div className="space-y-6">
-      <label className="flex w-full flex-col gap-1 text-sm font-medium sm:w-96">
-        Course
-        <select
-          value={selected.course.id}
-          onChange={(event) => onCourseChange(event.target.value)}
-          className="h-10 rounded-md border border-input bg-background px-3 text-sm font-normal ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {courses.map(({ id, title, status }) => (
-            <option key={id} value={id}>
-              {title}
-              {STATUS_SUFFIX[status]}
-            </option>
-          ))}
-        </select>
-      </label>
+      <LabelledSelect
+        label="Course"
+        value={selected.course.id}
+        onChange={onCourseChange}
+        className="sm:w-96"
+      >
+        {courses.map(({ id, title, status }) => (
+          <option key={id} value={id}>
+            {title}
+            {STATUS_SUFFIX[status]}
+          </option>
+        ))}
+      </LabelledSelect>
 
       <ProgressPanels progress={selected.progress} />
       <QuizPassRates quizzes={selected.quizzes} range={range} />
@@ -130,9 +130,7 @@ function ProgressPanels({ progress }: { progress: CourseProgress }) {
         <StatCard
           label="Average progress (all time)"
           value={
-            averageProgress === null
-              ? "–"
-              : `${Math.round(averageProgress * 100)}%`
+            averageProgress === null ? "–" : formatPercent(averageProgress)
           }
         >
           Share of lessons completed, averaged over {students}
@@ -150,30 +148,6 @@ function ProgressPanels({ progress }: { progress: CourseProgress }) {
         <DropOffFunnel progress={progress} />
       )}
     </>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  children,
-}: {
-  label: string;
-  value: string;
-  children: ReactNode;
-}) {
-  return (
-    <Card className="gap-2">
-      <CardHeader>
-        <CardDescription>{label}</CardDescription>
-        <CardTitle className="text-3xl font-bold tabular-nums">
-          {value}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="text-sm text-muted-foreground">
-        {children}
-      </CardContent>
-    </Card>
   );
 }
 
@@ -240,11 +214,8 @@ function LessonRow({
         <span className="text-muted-foreground tabular-nums">{number}.</span>{" "}
         {title}
       </span>
-      <div className="order-last col-span-3 h-2 rounded-full bg-muted sm:order-none sm:col-span-1">
-        <div
-          className="h-2 rounded-full bg-primary"
-          style={{ width: `${(reached / enrolled) * 100}%` }}
-        />
+      <div className="order-last col-span-3 sm:order-none sm:col-span-1">
+        <ShareBar share={reached / enrolled} />
       </div>
       <span className="text-right font-medium tabular-nums">
         {reached}
@@ -482,17 +453,8 @@ export function CourseDetailSkeleton() {
         <Skeleton className="h-10 w-full sm:w-96" />
       </div>
       <div className="grid gap-4 md:grid-cols-2">
-        {Array.from({ length: 2 }).map((_, i) => (
-          <Card key={i} className="gap-2">
-            <CardHeader>
-              <Skeleton className="h-5 w-40" />
-              <Skeleton className="h-8 w-20" />
-            </CardHeader>
-            <CardContent>
-              <Skeleton className="h-5 w-full max-w-72" />
-            </CardContent>
-          </Card>
-        ))}
+        <StatCardSkeleton />
+        <StatCardSkeleton />
       </div>
       <Card>
         <CardHeader>
