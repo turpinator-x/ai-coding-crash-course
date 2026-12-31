@@ -2124,8 +2124,12 @@ You've completed the Building REST APIs course. You now have the skills to build
     const correctCount = selectedCorrectIndices.length;
     const score = correctCount / totalQuestions;
 
-    // Determine passing based on quiz passingScore (we'll just use 0.7 as default)
-    const passed = score >= 0.7;
+    const { passingScore } = db
+      .select({ passingScore: schema.quizzes.passingScore })
+      .from(schema.quizzes)
+      .where(eq(schema.quizzes.id, quizId))
+      .get()!;
+    const passed = score >= passingScore;
 
     const [attempt] = db
       .insert(schema.quizAttempts)

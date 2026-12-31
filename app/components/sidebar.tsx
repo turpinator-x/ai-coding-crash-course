@@ -1,5 +1,5 @@
 import { NavLink, Form, useLocation } from "react-router";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { cn } from "~/lib/utils";
 import { UserRole } from "~/db/schema";
 import { UserAvatar } from "~/components/user-avatar";
@@ -117,11 +117,14 @@ export function Sidebar({
   const [isDark, setIsDark] = useState(false);
   // Narrow screens only: the sidebar is a slide-over opened from a top bar.
   const [isOpen, setIsOpen] = useState(false);
-  const { pathname } = useLocation();
+  // key, not pathname: tapping the current page's link must close it too.
+  const { key } = useLocation();
+  const openButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setIsOpen(false);
-  }, [pathname]);
+  }, [key]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -129,7 +132,17 @@ export function Sidebar({
       if (event.key === "Escape") setIsOpen(false);
     }
     window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
+
+    // Keep focus in the menu while it covers the page, then hand it back.
+    const page = document.querySelector("main");
+    const opener = openButton.current;
+    page?.setAttribute("inert", "");
+    closeButton.current?.focus();
+    return () => {
+      window.removeEventListener("keydown", closeOnEscape);
+      page?.removeAttribute("inert");
+      opener?.focus();
+    };
   }, [isOpen]);
 
   useEffect(() => {
@@ -149,6 +162,7 @@ export function Sidebar({
     <>
       <header className="flex h-14 shrink-0 items-center gap-3 border-b border-sidebar-border bg-sidebar px-4 text-sidebar-foreground md:hidden">
         <button
+          ref={openButton}
           type="button"
           onClick={() => setIsOpen(true)}
           aria-label="Open menu"
@@ -172,7 +186,7 @@ export function Sidebar({
 
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-56 shrink-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:visible md:static md:translate-x-0",
+          "fixed inset-y-0 left-0 z-[60] flex w-56 shrink-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:visible md:static md:z-auto md:translate-x-0",
           // invisible also takes the closed menu out of the tab order.
           isOpen ? "visible translate-x-0" : "invisible -translate-x-full"
         )}
@@ -182,6 +196,7 @@ export function Sidebar({
             Cadence
           </NavLink>
           <button
+            ref={closeButton}
             type="button"
             onClick={() => setIsOpen(false)}
             aria-label="Close menu"
