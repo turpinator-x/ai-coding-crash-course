@@ -90,7 +90,12 @@ function loadCourseDetail(
     instructorId === null
       ? getAllCourses()
       : getCoursesByInstructor(instructorId)
-  ).map(({ id, title, status }) => ({ id, title, status }));
+  ).map(({ id, title, status, pppEnabled }) => ({
+    id,
+    title,
+    status,
+    pppEnabled,
+  }));
   const requested = searchParams.get("course");
 
   if (!requested) {

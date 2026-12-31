@@ -26,6 +26,7 @@ interface CourseOption {
   id: number;
   title: string;
   status: CourseStatus;
+  pppEnabled: boolean;
 }
 
 export interface CourseDetailData {
@@ -84,7 +85,11 @@ export function CourseDetailTab({
 
       <ProgressPanels progress={selected.progress} />
       <QuizPassRates quizzes={selected.quizzes} range={range} />
-      <RevenueByCountry revenue={selected.revenue} range={range} />
+      <RevenueByCountry
+        revenue={selected.revenue}
+        pppEnabled={selected.course.pppEnabled}
+        range={range}
+      />
     </div>
   );
 }
@@ -342,9 +347,12 @@ function QuizRow({
 
 function RevenueByCountry({
   revenue,
+  pppEnabled,
   range,
 }: {
   revenue: CountryRevenue;
+  /** The course's setting now. It may have been different when a sale was made. */
+  pppEnabled: boolean;
   range: AnalyticsRange;
 }) {
   const { gross, countries, regions } = revenue;
@@ -370,22 +378,18 @@ function RevenueByCountry({
           <h2>Revenue by country</h2>
         </CardTitle>
         <CardDescription>
-          {ANALYTICS_RANGE_LABELS[range]}, {formatMoney(gross)} gross. Courses
-          can offer a purchasing power parity (PPP) discount to buyers in tiers
-          2 to 4. The tier comes from the buyer&apos;s country and does not show
-          whether they paid a discounted price.
+          {ANALYTICS_RANGE_LABELS[range]}, {formatMoney(gross)} gross.{" "}
+          {pppEnabled
+            ? "Purchasing power parity (PPP) pricing is on for this course, with lower prices offered in tiers 2 to 4."
+            : "Purchasing power parity (PPP) pricing is off for this course, so every country is offered the same price."}{" "}
+          The tier comes from the buyer&apos;s country and does not show what
+          price they were offered when they bought.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <dl className="grid gap-4 border-b pb-6 sm:grid-cols-3">
-          <RegionTotal
-            label="Discounted regions (PPP tiers 2–4)"
-            {...regions.discounted}
-          />
-          <RegionTotal
-            label="Full-price regions (PPP tier 1)"
-            {...regions.fullPrice}
-          />
+          <RegionTotal label="PPP tiers 2–4" {...regions.discounted} />
+          <RegionTotal label="PPP tier 1" {...regions.fullPrice} />
           {countries.some(({ tier }) => tier === null) && (
             <RegionTotal label="Unknown country" {...regions.unknown} />
           )}
