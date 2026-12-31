@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { LabelledSelect } from "~/components/analytics/labelled-select";
+import { StatCard, StatCardSkeleton } from "~/components/analytics/stat-card";
 import {
   Card,
   CardContent,
@@ -26,6 +28,7 @@ interface CourseOption {
   id: number;
   title: string;
   status: CourseStatus;
+  pppEnabled: boolean;
 }
 
 export interface CourseDetailData {
@@ -66,25 +69,27 @@ export function CourseDetailTab({
 
   return (
     <div className="space-y-6">
-      <label className="flex w-full flex-col gap-1 text-sm font-medium sm:w-96">
-        Course
-        <select
-          value={selected.course.id}
-          onChange={(event) => onCourseChange(event.target.value)}
-          className="h-10 rounded-md border border-input bg-background px-3 text-sm font-normal ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {courses.map(({ id, title, status }) => (
-            <option key={id} value={id}>
-              {title}
-              {STATUS_SUFFIX[status]}
-            </option>
-          ))}
-        </select>
-      </label>
+      <LabelledSelect
+        label="Course"
+        value={selected.course.id}
+        onChange={onCourseChange}
+        className="sm:w-96"
+      >
+        {courses.map(({ id, title, status }) => (
+          <option key={id} value={id}>
+            {title}
+            {STATUS_SUFFIX[status]}
+          </option>
+        ))}
+      </LabelledSelect>
 
       <ProgressPanels progress={selected.progress} />
       <QuizPassRates quizzes={selected.quizzes} range={range} />
-      <RevenueByCountry revenue={selected.revenue} range={range} />
+      <RevenueByCountry
+        revenue={selected.revenue}
+        pppEnabled={selected.course.pppEnabled}
+        range={range}
+      />
     </div>
   );
 }
@@ -125,9 +130,7 @@ function ProgressPanels({ progress }: { progress: CourseProgress }) {
         <StatCard
           label="Average progress (all time)"
           value={
-            averageProgress === null
-              ? "–"
-              : `${Math.round(averageProgress * 100)}%`
+            averageProgress === null ? "–" : formatPercent(averageProgress)
           }
         >
           Share of lessons completed, averaged over {students}
@@ -145,30 +148,6 @@ function ProgressPanels({ progress }: { progress: CourseProgress }) {
         <DropOffFunnel progress={progress} />
       )}
     </>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  children,
-}: {
-  label: string;
-  value: string;
-  children: ReactNode;
-}) {
-  return (
-    <Card className="gap-2">
-      <CardHeader>
-        <CardDescription>{label}</CardDescription>
-        <CardTitle className="text-3xl font-bold tabular-nums">
-          {value}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="text-sm text-muted-foreground">
-        {children}
-      </CardContent>
-    </Card>
   );
 }
 
@@ -235,11 +214,8 @@ function LessonRow({
         <span className="text-muted-foreground tabular-nums">{number}.</span>{" "}
         {title}
       </span>
-      <div className="order-last col-span-3 h-2 rounded-full bg-muted sm:order-none sm:col-span-1">
-        <div
-          className="h-2 rounded-full bg-primary"
-          style={{ width: `${(reached / enrolled) * 100}%` }}
-        />
+      <div className="order-last col-span-3 sm:order-none sm:col-span-1">
+        <ShareBar share={reached / enrolled} />
       </div>
       <span className="text-right font-medium tabular-nums">
         {reached}
@@ -342,20 +318,24 @@ function QuizRow({
 
 function RevenueByCountry({
   revenue,
+  pppEnabled,
   range,
 }: {
   revenue: CountryRevenue;
+  /** The course's setting now. It may have been different when a sale was made. */
+  pppEnabled: boolean;
   range: AnalyticsRange;
 }) {
   const { gross, countries, regions } = revenue;
 
   if (countries.length === 0) {
     return range === "all" ? (
-      <EmptyCard title="No sales yet">
-        Revenue by country appears here after this course&apos;s first sale.
+      <EmptyCard title="No paid sales yet">
+        Revenue by country appears here after this course&apos;s first paid
+        sale.
       </EmptyCard>
     ) : (
-      <EmptyCard title="No sales in this range">
+      <EmptyCard title="No paid sales in this range">
         Revenue by country appears here when this course sells. Choose a longer
         range to look further back.
       </EmptyCard>
@@ -369,22 +349,18 @@ function RevenueByCountry({
           <h2>Revenue by country</h2>
         </CardTitle>
         <CardDescription>
-          {ANALYTICS_RANGE_LABELS[range]}, {formatMoney(gross)} gross. Courses
-          can offer a purchasing power parity (PPP) discount to buyers in tiers
-          2 to 4. The tier comes from the buyer&apos;s country and does not show
-          whether they paid a discounted price.
+          {ANALYTICS_RANGE_LABELS[range]}, {formatMoney(gross)} gross.{" "}
+          {pppEnabled
+            ? "Purchasing power parity (PPP) pricing is on for this course, with lower prices offered in tiers 2 to 4."
+            : "Purchasing power parity (PPP) pricing is off for this course, so every country is offered the same price."}{" "}
+          The tier comes from the buyer&apos;s country and does not show what
+          price they were offered when they bought.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <dl className="grid gap-4 border-b pb-6 sm:grid-cols-3">
-          <RegionTotal
-            label="Discounted regions (PPP tiers 2–4)"
-            {...regions.discounted}
-          />
-          <RegionTotal
-            label="Full-price regions (PPP tier 1)"
-            {...regions.fullPrice}
-          />
+          <RegionTotal label="PPP tiers 2–4" {...regions.discounted} />
+          <RegionTotal label="PPP tier 1" {...regions.fullPrice} />
           {countries.some(({ tier }) => tier === null) && (
             <RegionTotal label="Unknown country" {...regions.unknown} />
           )}
@@ -477,17 +453,8 @@ export function CourseDetailSkeleton() {
         <Skeleton className="h-10 w-full sm:w-96" />
       </div>
       <div className="grid gap-4 md:grid-cols-2">
-        {Array.from({ length: 2 }).map((_, i) => (
-          <Card key={i} className="gap-2">
-            <CardHeader>
-              <Skeleton className="h-5 w-40" />
-              <Skeleton className="h-8 w-20" />
-            </CardHeader>
-            <CardContent>
-              <Skeleton className="h-5 w-full max-w-72" />
-            </CardContent>
-          </Card>
-        ))}
+        <StatCardSkeleton />
+        <StatCardSkeleton />
       </div>
       <Card>
         <CardHeader>

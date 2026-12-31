@@ -4,14 +4,17 @@ import {
   redirect,
   isRouteErrorResponse,
   useNavigation,
+  useRouteLoaderData,
   useSearchParams,
 } from "react-router";
 import type { Route } from "./+types/instructor.analytics";
+import type { loader as appLayoutLoader } from "./layout.app";
 import {
   CourseDetailSkeleton,
   CourseDetailTab,
   type CourseDetailData,
 } from "~/components/analytics/course-detail-tab";
+import { LabelledSelect } from "~/components/analytics/labelled-select";
 import {
   OverviewSkeleton,
   OverviewTab,
@@ -35,11 +38,13 @@ import {
   getAudienceCounts,
   getAverageRevenuePerStudent,
   getCourseProgress,
+  getInstructorOptions,
   getQuizPassRates,
   getRatings,
   getRevenueByCountry,
   getRevenueOverTime,
   getRevenueSummary,
+  getTeamSeatCounts,
   getTopBuyers,
   getUnansweredQuestionCounts,
   needsFirstCourse,
@@ -48,7 +53,6 @@ import {
   getAllCourses,
   getCoursesByInstructor,
 } from "~/services/courseService";
-import { getUsersByRole } from "~/services/userService";
 import { AlertTriangle, GraduationCap } from "lucide-react";
 
 // ─── Instructor Analytics ───
@@ -69,6 +73,7 @@ function loadOverview(
     revenueOverTime: getRevenueOverTime(instructorId, range),
     audience: getAudienceCounts(instructorId, range),
     averageRevenuePerStudent: getAverageRevenuePerStudent(instructorId, range),
+    teamSeats: getTeamSeatCounts(instructorId),
     topBuyers: getTopBuyers(instructorId, range),
     questions: getUnansweredQuestionCounts(instructorId, range),
     ratings: getRatings(instructorId, range),
@@ -88,7 +93,12 @@ function loadCourseDetail(
     instructorId === null
       ? getAllCourses()
       : getCoursesByInstructor(instructorId)
-  ).map(({ id, title, status }) => ({ id, title, status }));
+  ).map(({ id, title, status, pppEnabled }) => ({
+    id,
+    title,
+    status,
+    pppEnabled,
+  }));
   const requested = searchParams.get("course");
 
   if (!requested) {
@@ -123,9 +133,7 @@ export async function loader({ request, url }: Route.LoaderArgs) {
 
   // Only admins may look at someone else; for an instructor the param is
   // ignored. A null instructorId means every instructor.
-  const instructors = isAdmin
-    ? getUsersByRole(UserRole.Instructor).map(({ id, name }) => ({ id, name }))
-    : [];
+  const instructors = isAdmin ? getInstructorOptions() : [];
   const requested = isAdmin ? url.searchParams.get("instructor") : null;
   const selected = instructors.find(({ id }) => String(id) === requested);
 
@@ -190,7 +198,7 @@ function RangeControl({
   );
 }
 
-function FirstCourseEmptyState({
+function NoPublishedCoursesState({
   instructorName,
 }: {
   /** Set when an admin is looking at someone else's page. */
@@ -201,13 +209,13 @@ function FirstCourseEmptyState({
       <GraduationCap className="mb-4 size-12 text-muted-foreground/50" />
       <h2 className="text-lg font-medium">
         {instructorName
-          ? `${instructorName} hasn't published a course yet`
-          : "Publish your first course"}
+          ? `${instructorName} has no published courses`
+          : "You have no published courses"}
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
         {instructorName
-          ? "Their analytics appear once they publish their first course."
-          : "Your revenue and student analytics appear here once a course is live."}
+          ? "Their revenue and student analytics appear here once a course is published."
+          : "Publish a course to see its revenue and student analytics here."}
       </p>
       {!instructorName && (
         <Button asChild className="mt-4">
@@ -275,28 +283,24 @@ export default function InstructorAnalytics({
           </p>
         </div>
         {isAdmin && (
-          <label className="flex w-full flex-col gap-1 text-sm font-medium sm:w-64">
-            Instructor
-            <select
-              value={params.get("instructor") ?? ""}
-              onChange={(event) =>
-                changeParam("instructor", event.target.value)
-              }
-              className="h-10 rounded-md border border-input bg-background px-3 text-sm font-normal ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="">All instructors</option>
-              {instructors.map((instructor) => (
-                <option key={instructor.id} value={instructor.id}>
-                  {instructor.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <LabelledSelect
+            label="Instructor"
+            value={params.get("instructor") ?? ""}
+            onChange={(value) => changeParam("instructor", value)}
+            className="sm:w-64"
+          >
+            <option value="">All instructors</option>
+            {instructors.map((instructor) => (
+              <option key={instructor.id} value={instructor.id}>
+                {instructor.name}
+              </option>
+            ))}
+          </LabelledSelect>
         )}
       </div>
 
       {showEmptyState && !pendingParams ? (
-        <FirstCourseEmptyState
+        <NoPublishedCoursesState
           instructorName={selectedInstructor?.name ?? null}
         />
       ) : (
@@ -340,16 +344,36 @@ export default function InstructorAnalytics({
 }
 
 export function HydrateFallback() {
+  const [searchParams] = useSearchParams();
+  // The page's own data has not arrived, but the layout knows who is signed in.
+  const layoutData =
+    useRouteLoaderData<typeof appLayoutLoader>("routes/layout.app");
+  const isAdmin = layoutData?.currentUser?.role === UserRole.Admin;
+
   return (
     <div className="mx-auto max-w-7xl p-6 lg:p-8">
       <Skeleton className="mb-6 h-5 w-40" />
-      <Skeleton className="mb-1 h-9 w-48" />
-      <Skeleton className="mb-6 h-6 w-64" />
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <Skeleton className="mb-1 h-9 w-48" />
+          <Skeleton className="h-6 w-64" />
+        </div>
+        {isAdmin && (
+          <div className="w-full space-y-1 sm:w-64">
+            <Skeleton className="h-5 w-20" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+        )}
+      </div>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <Skeleton className="h-9 w-48" />
         <Skeleton className="h-9 w-72" />
       </div>
-      <OverviewSkeleton />
+      {parseAnalyticsTab(searchParams.get("tab")) === "course" ? (
+        <CourseDetailSkeleton />
+      ) : (
+        <OverviewSkeleton />
+      )}
     </div>
   );
 }

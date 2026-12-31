@@ -5,6 +5,7 @@ import {
   countDistinct,
   desc,
   eq,
+  gt,
   gte,
   inArray,
   isNotNull,
@@ -12,6 +13,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { db } from "~/db";
 import {
   coupons,
@@ -26,6 +28,7 @@ import {
   purchases,
   quizAttempts,
   quizzes,
+  UserRole,
   users,
 } from "~/db/schema";
 import { PLATFORM_FEE_RATE, type AnalyticsRange } from "~/lib/analytics";
@@ -33,8 +36,9 @@ import { COUNTRIES, getTierForCountry, type PppTier } from "~/lib/ppp";
 import { getUnansweredQuestions } from "~/services/commentService";
 
 // ─── Analytics Service ───
-// Aggregate queries behind the instructor analytics page. Every figure is a
-// grouped query; do not loop over per-student helpers from other services.
+// Aggregate queries behind the instructor analytics page. Do not loop over
+// per-student helpers from other services: aggregate in SQL. Unanswered
+// questions are the exception, counted from the list commentService returns.
 //
 // An instructorId of null means "all instructors" (the admin view).
 // Uses positional parameters (project convention).
@@ -59,13 +63,41 @@ function getRangeCutoff(range: AnalyticsRange): Date | null {
   return cutoff;
 }
 
-/** Which sales count: the instructor's own courses, inside the range. */
-function salesFilter(instructorId: number | null, range: AnalyticsRange) {
-  const cutoff = getRangeCutoff(range);
+/** Limits a query to one instructor's courses. Null leaves it unlimited. */
+function taughtBy(instructorId: number | null) {
+  return instructorId === null
+    ? undefined
+    : eq(courses.instructorId, instructorId);
+}
 
+/** Limits a query to rows whose timestamp is inside the range. */
+function inRange(timestamp: SQLiteColumn, range: AnalyticsRange) {
+  const cutoff = getRangeCutoff(range);
+  return cutoff ? gte(timestamp, cutoff.toISOString()) : undefined;
+}
+
+/**
+ * The order a course's lessons are taught in. Everything that lists or numbers
+ * lessons uses it, because the drop-off funnel depends on them agreeing.
+ */
+function courseLessonOrder() {
+  return [modules.position, modules.id, lessons.position, lessons.id];
+}
+
+/**
+ * A free course still records a purchase at checkout. Nobody paid for it, so it
+ * is not a sale and does not make its student a buyer.
+ */
+function isPaid() {
+  return gt(purchases.amountPaid, 0);
+}
+
+/** Which sales count: paid, for the instructor's own courses, in the range. */
+function salesFilter(instructorId: number | null, range: AnalyticsRange) {
   return and(
-    instructorId === null ? undefined : eq(courses.instructorId, instructorId),
-    cutoff ? gte(purchases.createdAt, cutoff.toISOString()) : undefined
+    isPaid(),
+    taughtBy(instructorId),
+    inRange(purchases.createdAt, range)
   );
 }
 
@@ -130,18 +162,13 @@ export function getRevenueOverTime(
 
 /** Which enrolments count: in the instructor's own courses, inside the range. */
 function enrollmentsFilter(instructorId: number | null, range: AnalyticsRange) {
-  const cutoff = getRangeCutoff(range);
-
-  return and(
-    instructorId === null ? undefined : eq(courses.instructorId, instructorId),
-    cutoff ? gte(enrollments.enrolledAt, cutoff.toISOString()) : undefined
-  );
+  return and(taughtBy(instructorId), inRange(enrollments.enrolledAt, range));
 }
 
 /**
  * Distinct people who paid, and distinct people enrolled. Neither contains the
  * other: a team purchase is one buyer with several seats, and redeeming a seat
- * enrols a student who never bought anything.
+ * or joining a free course enrols a student who never paid.
  */
 export function getAudienceCounts(
   instructorId: number | null,
@@ -297,6 +324,24 @@ export function getTopBuyers(
 }
 
 /**
+ * Seats bought by teams and how many nobody has claimed, whoever the buyer.
+ * All time only: a seat stays unclaimed however long ago it was bought.
+ */
+export function getTeamSeatCounts(instructorId: number | null) {
+  const row = db
+    .select({
+      seats: count(),
+      unredeemed: sql<number>`count(case when ${coupons.redeemedByUserId} is null then 1 end)`,
+    })
+    .from(coupons)
+    .innerJoin(courses, eq(coupons.courseId, courses.id))
+    .where(taughtBy(instructorId))
+    .get();
+
+  return { seats: row?.seats ?? 0, unredeemed: row?.unredeemed ?? 0 };
+}
+
+/**
  * Student questions with no staff reply: those asked inside the range, and
  * every one still waiting, so a narrow range cannot hide the oldest.
  */
@@ -306,11 +351,11 @@ export function getUnansweredQuestionCounts(
 ) {
   const cutoff = getRangeCutoff(range)?.toISOString();
   const waiting = getUnansweredQuestions(instructorId);
-  const inRange = cutoff
+  const recent = cutoff
     ? waiting.filter((question) => question.createdAt >= cutoff)
     : waiting;
 
-  return { inRange: inRange.length, allTime: waiting.length };
+  return { inRange: recent.length, allTime: waiting.length };
 }
 
 /**
@@ -319,7 +364,6 @@ export function getUnansweredQuestionCounts(
  * its last change.
  */
 export function getRatings(instructorId: number | null, range: AnalyticsRange) {
-  const cutoff = getRangeCutoff(range);
   const total = sql<number>`sum(${courseRatings.rating})`;
 
   const rows = db
@@ -331,14 +375,7 @@ export function getRatings(instructorId: number | null, range: AnalyticsRange) {
     })
     .from(courseRatings)
     .innerJoin(courses, eq(courseRatings.courseId, courses.id))
-    .where(
-      and(
-        instructorId === null
-          ? undefined
-          : eq(courses.instructorId, instructorId),
-        cutoff ? gte(courseRatings.updatedAt, cutoff.toISOString()) : undefined
-      )
-    )
+    .where(and(taughtBy(instructorId), inRange(courseRatings.updatedAt, range)))
     .groupBy(courses.id)
     .orderBy(desc(count()), courses.title)
     .all();
@@ -361,8 +398,27 @@ export function getRatings(instructorId: number | null, range: AnalyticsRange) {
 }
 
 /**
+ * Everyone an admin can pick: people with the instructor role, and anyone else
+ * who owns a course, since changing a role does not move the courses.
+ */
+export function getInstructorOptions() {
+  return db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(
+      or(
+        eq(users.role, UserRole.Instructor),
+        inArray(users.id, db.select({ id: courses.instructorId }).from(courses))
+      )
+    )
+    .orderBy(users.id)
+    .all();
+}
+
+/**
  * Whether an instructor has nothing to analyse yet: no published course, and
- * no sales either, so someone who has archived everything keeps their history.
+ * no purchases either (free ones included), so someone who has archived
+ * everything keeps their history.
  */
 export function needsFirstCourse(instructorId: number): boolean {
   const activeCourse = db
@@ -391,7 +447,7 @@ function getStudentStandings(courseId: number) {
     .select({
       id: lessons.id,
       number:
-        sql<number>`row_number() over (order by ${modules.position}, ${modules.id}, ${lessons.position}, ${lessons.id})`.as(
+        sql<number>`row_number() over (order by ${sql.join(courseLessonOrder(), sql`, `)})`.as(
           "number"
         ),
     })
@@ -441,12 +497,7 @@ export function getCourseProgress(courseId: number) {
     .from(lessons)
     .innerJoin(modules, eq(lessons.moduleId, modules.id))
     .where(eq(modules.courseId, courseId))
-    .orderBy(
-      asc(modules.position),
-      asc(modules.id),
-      asc(lessons.position),
-      asc(lessons.id)
-    )
+    .orderBy(...courseLessonOrder())
     .all();
   const lessonCount = courseLessons.length;
 
@@ -522,7 +573,6 @@ export function getCourseProgress(courseId: number) {
  * fraction from 0 to 1, or null when nobody attempted the quiz in the range.
  */
 export function getQuizPassRates(courseId: number, range: AnalyticsRange) {
-  const cutoff = getRangeCutoff(range);
   const bestAttempts = db
     .select({
       quizId: quizAttempts.quizId,
@@ -538,7 +588,7 @@ export function getQuizPassRates(courseId: number, range: AnalyticsRange) {
             .from(enrollments)
             .where(eq(enrollments.courseId, courseId))
         ),
-        cutoff ? gte(quizAttempts.attemptedAt, cutoff.toISOString()) : undefined
+        inRange(quizAttempts.attemptedAt, range)
       )
     )
     .groupBy(quizAttempts.quizId, quizAttempts.userId)
@@ -559,13 +609,7 @@ export function getQuizPassRates(courseId: number, range: AnalyticsRange) {
     .leftJoin(bestAttempts, eq(bestAttempts.quizId, quizzes.id))
     .where(eq(modules.courseId, courseId))
     .groupBy(quizzes.id)
-    .orderBy(
-      asc(modules.position),
-      asc(modules.id),
-      asc(lessons.position),
-      asc(lessons.id),
-      asc(quizzes.id)
-    )
+    .orderBy(...courseLessonOrder(), quizzes.id)
     .all()
     .map((quiz) => ({
       ...quiz,
@@ -582,7 +626,6 @@ export function getQuizPassRates(courseId: number, range: AnalyticsRange) {
  * apart from the full-price countries. Shares are fractions of the total.
  */
 export function getRevenueByCountry(courseId: number, range: AnalyticsRange) {
-  const cutoff = getRangeCutoff(range);
   const gross = sql<number>`sum(${purchases.amountPaid})`;
 
   const countries = db
@@ -594,8 +637,9 @@ export function getRevenueByCountry(courseId: number, range: AnalyticsRange) {
     .from(purchases)
     .where(
       and(
+        isPaid(),
         eq(purchases.courseId, courseId),
-        cutoff ? gte(purchases.createdAt, cutoff.toISOString()) : undefined
+        inRange(purchases.createdAt, range)
       )
     )
     .groupBy(purchases.country)

@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { RevenueChart } from "~/components/analytics/revenue-chart";
+import { StatCard, StatCardSkeleton } from "~/components/analytics/stat-card";
 import { StarRating } from "~/components/star-rating";
 import { Button } from "~/components/ui/button";
 import {
@@ -24,6 +24,7 @@ import type {
   getRatings,
   getRevenueOverTime,
   getRevenueSummary,
+  getTeamSeatCounts,
   getTopBuyers,
   getUnansweredQuestionCounts,
 } from "~/services/analyticsService";
@@ -34,33 +35,10 @@ export interface OverviewData {
   audience: ReturnType<typeof getAudienceCounts>;
   /** In cents, or null when nobody enrolled in the range. */
   averageRevenuePerStudent: ReturnType<typeof getAverageRevenuePerStudent>;
+  teamSeats: ReturnType<typeof getTeamSeatCounts>;
   topBuyers: ReturnType<typeof getTopBuyers>;
   questions: ReturnType<typeof getUnansweredQuestionCounts>;
   ratings: ReturnType<typeof getRatings>;
-}
-
-function StatCard({
-  label,
-  value,
-  children,
-}: {
-  label: string;
-  value: string;
-  children: ReactNode;
-}) {
-  return (
-    <Card className="gap-2">
-      <CardHeader>
-        <CardDescription>{label}</CardDescription>
-        <CardTitle className="text-3xl font-bold tabular-nums">
-          {value}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="text-sm text-muted-foreground">
-        {children}
-      </CardContent>
-    </Card>
-  );
 }
 
 function PanelEmpty({ title, hint }: { title: string; hint: string }) {
@@ -72,7 +50,27 @@ function PanelEmpty({ title, hint }: { title: string; hint: string }) {
   );
 }
 
-const LONGER_RANGE_HINT = "Choose a longer range to look further back.";
+/** For a panel that is empty because of the range, or because nothing exists. */
+function RangeEmpty({
+  range,
+  subject,
+  hint,
+}: {
+  range: AnalyticsRange;
+  /** Completes "No … yet" and "No … in this range". */
+  subject: string;
+  /** What will appear here, shown when even all time is empty. */
+  hint: string;
+}) {
+  return range === "all" ? (
+    <PanelEmpty title={`No ${subject} yet`} hint={hint} />
+  ) : (
+    <PanelEmpty
+      title={`No ${subject} in this range`}
+      hint="Choose a longer range to look further back."
+    />
+  );
+}
 
 function TopBuyersCard({
   buyers,
@@ -94,15 +92,10 @@ function TopBuyersCard({
       </CardHeader>
       <CardContent>
         {buyers.length === 0 ? (
-          <PanelEmpty
-            title={
-              range === "all" ? "No buyers yet" : "No buyers in this range"
-            }
-            hint={
-              range === "all"
-                ? "Your biggest customers are listed here after the first sale."
-                : LONGER_RANGE_HINT
-            }
+          <RangeEmpty
+            range={range}
+            subject="buyers"
+            hint="Your biggest customers are listed here after the first paid sale."
           />
         ) : (
           <ol className="divide-y divide-border">
@@ -232,15 +225,10 @@ function RatingsCard({
       </CardHeader>
       <CardContent>
         {ratings.count === 0 ? (
-          <PanelEmpty
-            title={
-              range === "all" ? "No ratings yet" : "No ratings in this range"
-            }
-            hint={
-              range === "all"
-                ? "Star ratings from students appear here."
-                : LONGER_RANGE_HINT
-            }
+          <RangeEmpty
+            range={range}
+            subject="ratings"
+            hint="Star ratings from students appear here."
           />
         ) : (
           <>
@@ -277,7 +265,13 @@ export function OverviewTab({
   data: OverviewData;
   range: AnalyticsRange;
 }) {
-  const { revenue, revenueOverTime, audience, averageRevenuePerStudent } = data;
+  const {
+    revenue,
+    revenueOverTime,
+    audience,
+    averageRevenuePerStudent,
+    teamSeats,
+  } = data;
   const { interval, points } = revenueOverTime;
   const feePercent = `${Math.round(PLATFORM_FEE_RATE * 100)}%`;
   const rangeLabel = ANALYTICS_RANGE_LABELS[range];
@@ -311,15 +305,10 @@ export function OverviewTab({
         <CardContent>
           {points.length === 0 ? (
             <div className="flex h-64 items-center justify-center">
-              <PanelEmpty
-                title={
-                  range === "all" ? "No sales yet" : "No sales in this range"
-                }
-                hint={
-                  range === "all"
-                    ? "Revenue appears here after the first sale."
-                    : LONGER_RANGE_HINT
-                }
+              <RangeEmpty
+                range={range}
+                subject="paid sales"
+                hint="Revenue appears here after the first paid sale."
               />
             </div>
           ) : (
@@ -328,7 +317,7 @@ export function OverviewTab({
         </CardContent>
       </Card>
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2">
         <StatCard
           label="Buyers"
           value={audience.buyers.toLocaleString("en-US")}
@@ -336,8 +325,8 @@ export function OverviewTab({
           {audience.buyers > 0
             ? "People who paid. A team purchase counts as one buyer."
             : range === "all"
-              ? "Nobody has bought a course yet."
-              : "Nobody bought a course in this range."}
+              ? "Nobody has paid for a course yet."
+              : "Nobody paid for a course in this range."}
         </StatCard>
         <StatCard
           label="Students enrolled"
@@ -361,6 +350,16 @@ export function OverviewTab({
             ? "Needs at least one enrolled student."
             : "What each enrolled student paid, plus their share of any team purchase. Before the platform fee."}
         </StatCard>
+        <StatCard
+          label="Unused team seats (all time)"
+          value={teamSeats.unredeemed.toLocaleString("en-US")}
+        >
+          {teamSeats.seats === 0
+            ? "No team has bought seats yet."
+            : teamSeats.unredeemed === 0
+              ? "Every seat bought by a team has been claimed."
+              : `Not claimed yet, out of ${teamSeats.seats.toLocaleString("en-US")} bought by teams.`}
+        </StatCard>
       </div>
 
       <TopBuyersCard buyers={data.topBuyers} range={range} />
@@ -373,19 +372,17 @@ export function OverviewTab({
   );
 }
 
-function StatCardsSkeleton() {
+function StatCardsSkeleton({
+  count,
+  className,
+}: {
+  count: number;
+  className: string;
+}) {
   return (
-    <div className="grid gap-4 md:grid-cols-3">
-      {Array.from({ length: 3 }).map((_, i) => (
-        <Card key={i} className="gap-2">
-          <CardHeader>
-            <Skeleton className="h-5 w-28" />
-            <Skeleton className="h-8 w-36" />
-          </CardHeader>
-          <CardContent>
-            <Skeleton className="h-5 w-full max-w-60" />
-          </CardContent>
-        </Card>
+    <div className={cn("grid gap-4", className)}>
+      {Array.from({ length: count }).map((_, i) => (
+        <StatCardSkeleton key={i} />
       ))}
     </div>
   );
@@ -408,9 +405,9 @@ function PanelSkeleton({ height }: { height: string }) {
 export function OverviewSkeleton() {
   return (
     <div className="space-y-6">
-      <StatCardsSkeleton />
+      <StatCardsSkeleton count={3} className="md:grid-cols-3" />
       <PanelSkeleton height="h-64" />
-      <StatCardsSkeleton />
+      <StatCardsSkeleton count={4} className="sm:grid-cols-2" />
       <PanelSkeleton height="h-96" />
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <PanelSkeleton height="h-28" />

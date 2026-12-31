@@ -18,11 +18,13 @@ import {
   getAudienceCounts,
   getAverageRevenuePerStudent,
   getCourseProgress,
+  getInstructorOptions,
   getQuizPassRates,
   getRatings,
   getRevenueByCountry,
   getRevenueOverTime,
   getRevenueSummary,
+  getTeamSeatCounts,
   getTopBuyers,
   getUnansweredQuestionCounts,
   needsFirstCourse,
@@ -260,6 +262,12 @@ describe("analyticsService", () => {
         expect(getRevenueOverTime(newcomer.id, range).points).toEqual([]);
       }
     );
+
+    it("plots nothing when every checkout was free", () => {
+      createSale(base.course.id, 0);
+
+      expect(getRevenueOverTime(base.instructor.id, "all").points).toEqual([]);
+    });
   });
 
   // ─── Fixtures for buyers, students and team seats ───
@@ -373,6 +381,16 @@ describe("analyticsService", () => {
       expect(getAudienceCounts(null, "all")).toEqual({
         buyers: 2,
         students: 2,
+      });
+    });
+
+    it("counts someone who checked out a free course as a student, not a buyer", () => {
+      buy(base.user.id, base.course.id, 0);
+      enroll(base.user.id, base.course.id);
+
+      expect(getAudienceCounts(base.instructor.id, "all")).toEqual({
+        buyers: 0,
+        students: 1,
       });
     });
 
@@ -587,8 +605,59 @@ describe("analyticsService", () => {
       expect(getTopBuyers(null, "all")).toMatchObject([{ spent: 1_500 }]);
     });
 
+    it("leaves out people who only checked out free courses", () => {
+      buy(createStudent("Ana").id, base.course.id, 0);
+      buy(base.user.id, base.course.id, 1_000);
+
+      expect(getTopBuyers(base.instructor.id, "all")).toMatchObject([
+        { name: base.user.name, spent: 1_000 },
+      ]);
+    });
+
     it("is empty when nothing has sold", () => {
       expect(getTopBuyers(base.instructor.id, "all")).toEqual([]);
+    });
+  });
+
+  describe("getTeamSeatCounts", () => {
+    it("adds up every team's seats and the unredeemed ones, however old the purchase", () => {
+      const manager = createStudent("Purchasing Manager");
+      const lead = createStudent("Team Lead");
+      const ana = createStudent("Ana");
+      const second = createCourse(base.instructor.id, "second");
+      buyTeam(
+        manager.id,
+        base.course.id,
+        30_000,
+        [ana.id, null, null],
+        "2020-01-05T09:00:00.000Z"
+      );
+      buyTeam(lead.id, second.id, 20_000, [null, ana.id]);
+      buy(base.user.id, base.course.id, 10_000);
+
+      expect(getTeamSeatCounts(base.instructor.id)).toEqual({
+        seats: 5,
+        unredeemed: 3,
+      });
+    });
+
+    it("counts only seats on the given instructor's courses, or all for null", () => {
+      const other = createInstructor("Other Instructor");
+      const theirs = createCourse(other.id, "theirs");
+      buyTeam(base.user.id, base.course.id, 20_000, [null, null]);
+      buyTeam(base.user.id, theirs.id, 10_000, [null]);
+
+      expect(getTeamSeatCounts(other.id)).toEqual({ seats: 1, unredeemed: 1 });
+      expect(getTeamSeatCounts(null)).toEqual({ seats: 3, unredeemed: 3 });
+    });
+
+    it("is zero when no team has bought seats", () => {
+      buy(base.user.id, base.course.id, 10_000);
+
+      expect(getTeamSeatCounts(base.instructor.id)).toEqual({
+        seats: 0,
+        unredeemed: 0,
+      });
     });
   });
 
@@ -741,6 +810,22 @@ describe("analyticsService", () => {
         count: 0,
         courses: [],
       });
+    });
+  });
+
+  describe("getInstructorOptions", () => {
+    it("lists instructors, with or without courses, and anyone else who owns one", () => {
+      const newcomer = createInstructor("New Instructor");
+      const former = createStudent("Former Instructor");
+      createCourse(former.id, "first");
+      createCourse(former.id, "second");
+      createStudent("Only A Student");
+
+      expect(getInstructorOptions()).toEqual([
+        { id: base.instructor.id, name: base.instructor.name },
+        { id: newcomer.id, name: "New Instructor" },
+        { id: former.id, name: "Former Instructor" },
+      ]);
     });
   });
 
@@ -1358,13 +1443,15 @@ describe("analyticsService", () => {
       expect(getRevenueByCountry(base.course.id, "all").gross).toBe(1_200);
     });
 
-    it("has shares of zero, not NaN, when every sale was free", () => {
-      sellIn("US", 0);
+    it("leaves free checkouts out of the buyers, and out of the list when a country has no others", () => {
+      const ana = enrollStudent(base.course.id);
+      sellIn("US", 5_000);
+      sellIn("US", 0, { userId: ana.id });
+      sellIn("IN", 0, { userId: ana.id });
 
       expect(getRevenueByCountry(base.course.id, "all")).toMatchObject({
-        gross: 0,
-        countries: [{ country: "US", buyers: 1, gross: 0 }],
-        regions: { fullPrice: { gross: 0, share: 0 } },
+        gross: 5_000,
+        countries: [{ country: "US", buyers: 1, gross: 5_000 }],
       });
     });
 
